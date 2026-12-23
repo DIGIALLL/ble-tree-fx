@@ -14,14 +14,44 @@ import time
 pi, tau, sin, cos = math.pi, math.tau, math.sin, math.cos
 with open(os.path.join(os.path.dirname(__file__), "treemap.json"), encoding="utf-8") as _f:
     MAP = json.load(_f)
-P = MAP[:150]
-X = [m["x"] for m in P]
-Z = [m["z"] for m in P]
-Y = [m["h"] for m in P]
-A = [m["ang"] for m in P]
-N = range(150)
-TOP = 0.67
 OFF = (0, 0, 0)
+N = range(150)
+FULL = False
+X: list[float] = []
+Y: list[float] = []
+Z: list[float] = []
+A: list[float] = []
+TOP = 0.67
+
+
+def set_full(full: bool) -> None:
+    """Какие 150 лампочек главные.
+
+    False: 1-150, верх повторяет низ или погашен.
+    True: 51-200 до самой макушки, а лампочки 1-50 (у вилки) повторяют верх.
+    """
+    global FULL, X, Y, Z, A, TOP
+    FULL = full
+    pts = MAP[50:200] if full else MAP[:150]
+    low = min(m["h"] for m in pts) if full else 0.0
+    k = 1 / (1 - low)  # конус подобен сам себе: растягиваем его на 0..1
+    X, Z = [m["x"] * k for m in pts], [m["z"] * k for m in pts]
+    Y, A = [(m["h"] - low) * k for m in pts], [m["ang"] for m in pts]
+    TOP = 1.0 if full else 0.67
+
+
+def slots(cols: list) -> list:
+    """Порядок эффекта -> порядок в кадре гирлянды."""
+    return cols[100:] + cols[:100] if FULL else cols
+
+
+def physical(cols: list, dark: bool) -> list:
+    """Что увидит глаз: 200 лампочек по проводу."""
+    s = slots(cols)
+    return s + ([OFF] * 50 if dark and not FULL else s[:50])
+
+
+set_full(False)
 
 
 class Ctx:
@@ -77,13 +107,13 @@ def ball(c):
             hit = False
             if h < 0.09:
                 h, vh, hit = 0.09, 0.86, True
-            w = rad(h) - 0.045
+            w = max(0.02, rad(h) - 0.045)
             if abs(x) > w:
                 x = math.copysign(w, x)
                 vx = -math.copysign(0.17, x)
                 hit = True
-            if h > TOP - 0.04:
-                h, vh, hit = TOP - 0.04, -abs(vh) * 0.5, True
+            if h > min(TOP, 0.8) - 0.04:
+                h, vh, hit = min(TOP, 0.8) - 0.04, -abs(vh) * 0.5, True
             if hit:
                 hue, fl = (hue + 67) % 360, 1.0
         fl *= 0.8
@@ -103,7 +133,7 @@ def water(c):
     while True:
         t += c.dt
         q = t % 26
-        lv = min(0.56, 0.03 + q * 0.062) if q < 22 else 0.56 - (q - 22) * 0.14
+        lv = (min(0.56, 0.03 + q * 0.062) if q < 22 else 0.56 - (q - 22) * 0.14) * (1.5 if FULL else 1)
         am = 0.09 * sin(t * 0.9) ** 2 + 0.03
         o = []
         for i in N:
@@ -569,12 +599,12 @@ def balls(c):
             for q in b:
                 q[0] += q[2] * d
                 q[1] += q[3] * d
-                w = rad(q[1]) - 0.045
+                w = max(0.02, rad(q[1]) - 0.045)
                 if abs(q[0]) > w:
                     q[0] = math.copysign(w, q[0])
                     q[2] = -math.copysign(max(0.08, abs(q[2])), q[0])
-                if not 0.06 < q[1] < TOP - 0.05:
-                    q[1] = min(max(q[1], 0.06), TOP - 0.05)
+                if not 0.06 < q[1] < min(TOP, 0.8) - 0.05:
+                    q[1] = min(max(q[1], 0.06), min(TOP, 0.8) - 0.05)
                     q[3] = math.copysign(max(0.12, abs(q[3])), 0.3 - q[1])
             for m in range(3):
                 for n in range(m):

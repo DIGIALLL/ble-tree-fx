@@ -1,6 +1,7 @@
 """Показать эффекты на карте без гирлянды: лист кадров .jpg или анимация .gif.
 
     python simulate.py out.jpg [эффекты...]      python simulate.py out.gif plasma fire snake
+--full: эффекты до макушки, низ повторяет верх. --hide: то же, но лампочки 1-50 убраны.
 Нужны numpy, scipy, pillow.
 """
 import colorsys
@@ -22,13 +23,11 @@ SEEN = [m for m in E.MAP if m["z"] > -0.06]
 
 def draw(cols, dark):
     im = np.zeros((H, W, 3), np.float32)
+    lamps = E.physical(cols, dark)
     for m in SEEN:
-        i = m["id"] - 1
-        if i >= 150:
-            if dark:
-                continue
-            i -= 150  # верх повторяет низ
-        h, s, v = cols[i]
+        if HIDE and m["id"] <= 50:
+            continue
+        h, s, v = lamps[m["id"] - 1]
         x, y = int(W / 2 + m["x"] * 225), int(H - 14 - m["h"] * 225)
         im[y - 1:y + 2, x - 1:x + 2] = np.array(colorsys.hsv_to_rgb(h / 360, s / 100, 1)) * 255 * (v / 100) ** .7 * (1 if m["z"] > 0 else .4)
     im = im + gaussian_filter(im, (2, 2, 0)) * 2 + gaussian_filter(im, (8, 8, 0)) * 5
@@ -43,6 +42,10 @@ def label(im, xy, text):
     ImageDraw.Draw(im).text(xy, text, font=font, fill="white")
 
 
+HIDE = "--hide" in sys.argv  # как будет, если лампочки 1-50 убрать с ёлки
+if "--full" in sys.argv or HIDE:
+    E.set_full(True)
+sys.argv = [q for q in sys.argv if not q.startswith("--")]
 out, keys = sys.argv[1], sys.argv[2:] or [*E.EFFECTS, *E.DRAWINGS]
 random.seed(4)
 ctx = E.Ctx(12)
@@ -82,7 +85,7 @@ else:
     sheet = Image.new("RGB", (W * 12 + 12, -(-len(gens) // 2) * (H + 26)))
     for i, (name, g, dark) in enumerate(gens):
         ox, oy = i % 2 * (W * 6 + 12), i // 2 * (H + 26)
-        label(sheet, (ox + 6, oy + 2), name + ("  (верх погашен)" if dark else ""))
+        label(sheet, (ox + 6, oy + 2), name + ("  (верх погашен)" if dark and not E.FULL else ""))
         for n in range(171):
             fake_sound(n)
             cols = next(g)

@@ -9,7 +9,7 @@ from .const import CONF_ADDRESS, CONF_POWER, DOMAIN
 from .controller import TreeController
 from .live import async_setup_live
 
-PLATFORMS = [Platform.LIGHT, Platform.NUMBER, Platform.BUTTON]
+PLATFORMS = [Platform.LIGHT, Platform.NUMBER, Platform.BUTTON, Platform.SWITCH]
 
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)

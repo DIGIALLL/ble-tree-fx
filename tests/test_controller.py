@@ -36,6 +36,9 @@ class Fake:
             if body[:2] == b"\xea\x81" and not Fake.mute:
                 asyncio.get_running_loop().call_later(0.01, self.cb, None, b"{}")
 
+    async def set_connection_params(self, *p):
+        Fake.params = p
+
     async def disconnect(self):
         self.is_connected = False
 
@@ -60,12 +63,12 @@ async def test_drawing_releases_link():
     c = make()
     c.on, c.effect = True, "Радуга"
     c.apply()
-    await asyncio.sleep(1.5)
+    await asyncio.sleep(2.2)
     assert len(frames()) == 1 and frames()[0][3] == 1, "один кадр, режим «течёт»"
     assert not c.connected and c._task.done(), "связь отпущена"
     c.brightness = 77
     c.refresh()
-    await asyncio.sleep(1.5)
+    await asyncio.sleep(2.2)
     assert len(frames()) == 2 and Fake.links == 2, "новая яркость отправлена"
 
 
@@ -73,12 +76,12 @@ async def test_stream_then_off():
     c = make()
     c.on, c.effect = True, "Огонь"
     c.apply()
-    await asyncio.sleep(2)
+    await asyncio.sleep(2.8)
     n = len(frames())
     assert n >= 8 and frames()[0][3] == 0, n
     c.on = False
     c.apply()
-    await asyncio.sleep(0.6)
+    await asyncio.sleep(1)
     assert Fake.log[-2][:2] == b"\x3b\x24", "последняя команда: выключить"
     assert not c.connected and c._task.done()
 
@@ -89,7 +92,7 @@ async def test_random_with_drawings():
     try:
         c.on, c.effect, c.cycle = True, ct.RANDOM, 1.3
         c.apply()
-        await asyncio.sleep(4.2)
+        await asyncio.sleep(6)
         modes = [f[3] for f in frames()]
         assert modes[:2] == [3, 1], modes
     finally:
@@ -101,23 +104,77 @@ async def test_comet_over_drawing():
     c = make()
     c.on, c.effect = True, "Угольки"
     c.apply()
-    await asyncio.sleep(1.2)
+    await asyncio.sleep(2.2)
     c.comet(45)
-    await asyncio.sleep(5)
+    await asyncio.sleep(6)
     modes = [f[3] for f in frames()]
-    assert modes[0] == 4 and modes[-1] == 4 and modes.count(0) > 15, "после кометы рисунок вернулся"
+    # комета летит 2,5 с, при 5-6 кадрах в секунду это около 14 кадров
+    assert modes[0] == 4 and modes[-1] == 4 and modes.count(0) >= 10, ("после кометы рисунок вернулся", modes)
 
 
 async def test_silent_garland_reconnects():
     c = make()
+    c.ack = 0
     ct_err = []
     c.add_listener(lambda: c.error and ct_err.append(c.error))
     c.on, c.effect = True, "Плазма"
     Fake.mute = True
     c.apply()
-    await asyncio.sleep(26)
+    await asyncio.sleep(9)
     await c.stop()
     assert any("перестала отвечать" in e for e in ct_err), ct_err
+
+
+async def test_window_limits_queue():
+    """Гирлянда замолчала: в очередь уходит не больше пары окон, потом разрыв."""
+    c = make()
+    c.ack, c.interval, c.on, c.effect = 0, 40, True, "Плазма"
+    c.apply()
+    await asyncio.sleep(2.2)
+    assert Fake.params == (26, 38, 0, 600)
+    Fake.mute = True
+    n = len(frames())
+    await asyncio.sleep(2.5)
+    assert len(frames()) - n <= 2 * ct.WINDOW, len(frames()) - n
+    await asyncio.sleep(1.5)
+    assert c.error, "разрыв замечен"
+    await c.stop()
+
+
+async def test_full_order():
+    c = make()
+    ct.fx.set_full(True)
+    c.full, c.on, c.effect = True, True, "Огонь"
+    cols = [(i, 100, 100) for i in range(150)]
+    s = ct.fx.slots(cols)
+    assert s[50] == cols[0] and s[149] == cols[99] and s[0] == cols[100], "лампочка 51 первая, 151 = ячейка 0"
+    lamps = ct.fx.physical(cols, True)
+    assert lamps[50:] == cols and lamps[:50] == cols[100:], "лампочки 51-200 независимы"
+    c.apply()
+    await asyncio.sleep(1.8)
+    assert [p for p in Fake.log if p[:2] == b"\xe0\x14"][-1][6] == 2, "два сегмента"
+    await c.stop()
+
+
+async def test_slow_link_lowers_rate():
+    """Подтверждение идёт 200 мс: темп падает сам, кадры не копятся."""
+    c = make()
+    real = Fake.write_gatt_char
+
+    async def slow(self, ch, p, response=False):
+        await real(self, ch, p, response)
+        if response:
+            await asyncio.sleep(0.2)
+
+    Fake.write_gatt_char = slow
+    try:
+        c.on, c.effect = True, "Огонь"
+        c.apply()
+        await asyncio.sleep(5)
+        assert 12 <= len(frames()) <= 26 and not c.error, (len(frames()), c.error)
+    finally:
+        Fake.write_gatt_char = real
+        await c.stop()
 
 
 async def main():

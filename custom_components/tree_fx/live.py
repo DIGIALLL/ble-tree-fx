@@ -26,6 +26,7 @@ async def async_setup_live(hass: HomeAssistant) -> None:
     add_extra_js_url(hass, f"{CARD_URL}?v={VERSION}")
     websocket_api.async_register_command(hass, ws_view)
     websocket_api.async_register_command(hass, ws_audio)
+    websocket_api.async_register_command(hass, ws_tune)
 
 
 def _controller(hass: HomeAssistant):
@@ -36,9 +37,9 @@ def _controller(hass: HomeAssistant):
 def _hex(cols, dark: bool, level: float) -> str:
     """200 цветов rrggbb: лампочки 151-200 повторяют 1-50 или погашены."""
     out = bytearray()
-    for h, s, v in cols:
+    for h, s, v in fx.physical(cols, dark):
         out += bytes(int(255 * q) for q in colorsys.hsv_to_rgb(h / 360, s / 100, v / 100 * level))
-    return (out + (bytes(150) if dark else out[:150])).hex()
+    return out.hex()
 
 
 @websocket_api.websocket_command({vol.Required("type"): "tree_fx/view"})
@@ -60,7 +61,7 @@ def ws_view(hass, connection, msg) -> None:
                 key = None
             else:
                 real = False
-                now = (ctl.playing, ctl.effect, ctl.on, ctl.speed, ctl._timer)
+                now = (ctl.playing, ctl.effect, ctl.on, ctl.speed, ctl._timer, ctl.full)
                 if key is None or stamp != now:
                     stamp = now
                     key, gen, dark = ctl.preview()
@@ -97,3 +98,30 @@ def ws_audio(hass, connection, msg) -> None:
     if ctl := _controller(hass):
         ctl.hear(msg["bands"], msg["beat"])
     connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "tree_fx/tune",
+        vol.Optional("gap_ms"): vol.All(vol.Coerce(float), vol.Range(0, 200)),
+        vol.Optional("interval_ms"): vol.All(vol.Coerce(float), vol.Range(0, 200)),
+        vol.Optional("ack"): vol.In([0, 1, 2]),
+        vol.Optional("window"): vol.All(int, vol.Range(1, 20)),
+        vol.Optional("fps_max"): vol.All(vol.Coerce(float), vol.Range(4, 20)),
+    }
+)
+@websocket_api.require_admin
+@callback
+def ws_tune(hass, connection, msg) -> None:
+    """Подбор темпа отправки под свой прокси, до перезапуска HA."""
+    ctl = _controller(hass)
+    if ctl is None:
+        connection.send_error(msg["id"], "not_loaded", "Интеграция не настроена")
+        return
+    if "gap_ms" in msg:
+        ctl.gap = msg["gap_ms"] / 1000
+    ctl.interval = msg.get("interval_ms", ctl.interval)  # со следующего подключения
+    ctl.ack = msg.get("ack", ctl.ack)
+    ctl.window = msg.get("window", ctl.window)
+    ctl.fps_max = msg.get("fps_max", ctl.fps_max)
+    connection.send_result(msg["id"], {"ack": ctl.ack, "interval_ms": ctl.interval, "gap_ms": ctl.gap * 1000, "window": ctl.window, "fps_max": ctl.fps_max})

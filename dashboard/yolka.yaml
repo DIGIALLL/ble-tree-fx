@@ -97,6 +97,17 @@ views:
         target:
           entity_id: button.elka_kometa
     - type: tile
+      entity: switch.elka_effekty_do_makushki
+      name: Эффекты до макушки
+      tap_action:
+        action: toggle
+      features:
+      - type: toggle
+      features_position: inline
+      grid_options:
+        columns: 12
+        rows: 1
+    - type: tile
       entity: number.elka_skorost
       name: Скорость
       features:

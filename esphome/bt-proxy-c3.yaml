@@ -7,6 +7,10 @@ esp32:
   board: esp32-c3-devkitm-1
   framework:
     type: esp-idf
+    sdkconfig_options:
+      # Обе настройки: проверено только вместе с ними, нужны ли они, не доказано (см. HANDOFF)
+      CONFIG_BT_CTRL_CHAN_ASS_EN: n
+      CONFIG_BT_MULTI_CONNECTION_ENBALE: n
 
 logger:
   hardware_uart: USB_SERIAL_JTAG

@@ -18,8 +18,9 @@ from .const import CHAR_NOTIFY, CHAR_WRITE, POWER_MAX, RANDOM
 _LOGGER = logging.getLogger(__name__)
 NAMES = {v[0]: k for k, v in (fx.EFFECTS | fx.DRAWINGS).items()}
 NO_RANDOM = {"level", "countdown", "music_level", "music_bands", "music_pulse"}
+WINDOW = 1  # кадров между проверками: в пути до 10 пакетов, в очереди прокси на C3 их 12
 MODES_HOLD = 5  # с: сколько держать связь после рисунка
-FPS_MAX, FPS_MIN = 12.0, 4.0
+FPS_MAX, FPS_MIN = 6.0, 4.0  # C3 передаёт один пакет за сеанс связи, это около 30 в секунду
 
 
 class TreeController:
@@ -41,6 +42,7 @@ class TreeController:
         self._gen_id = 0
         self._client = None
         self._seq = 0
+        self._next = 0.0  # раньше этого времени следующий пакет не слать
         self._ack = asyncio.Event()
         self._segments: int | None = None
         self._asked: float | None = None  # когда спросили состояние
@@ -49,6 +51,12 @@ class TreeController:
         self._timer: tuple[float, float] | None = None
         self._listeners: set = set()
         self._repeat = False
+        self.interval = 15  # мс между сеансами связи (C3 берёт 17,5), 0 = как решит гирлянда: 30 мс, поток срывается
+        self.ack = 0  # подтверждать: 0 ничего, 1 последний кусок кадра, 2 каждый
+        self.gap = 0.034  # с, пауза между кусками кадра: очередь прокси короткая, лишнее он молча теряет
+        self.window = WINDOW
+        self.fps_max = FPS_MAX
+        self.full = False  # главные лампочки 51-200, см. effects.set_full
         self.live: tuple[float, list, bool] | None = None  # последний кадр для 3D-вида
 
     # --- связь с сущностями
@@ -71,6 +79,15 @@ class TreeController:
         if self._task is None or self._task.done():
             self._task = self.hass.async_create_background_task(self._run(), "tree_fx")
         self.notify()
+
+    @callback
+    def set_full(self, full: bool) -> None:
+        self.full, self._repeat = full, True
+        fx.set_full(full)
+        if self.on:
+            self.apply()
+        else:
+            self.notify()
 
     @callback
     def refresh(self) -> None:
@@ -123,8 +140,20 @@ class TreeController:
             raise ConnectionError("список служб устарел, подключаюсь заново")
         await self._client.start_notify(CHAR_NOTIFY, self._on_notify)
         self._segments = self._asked = self._lag = None
+        await self._calm()
         self.connected, self.error = True, None
         self.notify()
+
+    async def _calm(self) -> None:
+        """Чаще сеансы связи: гирлянда просит 30 мс, а C3 шлёт один пакет за сеанс, запаса не остаётся."""
+        if not self.interval:
+            return
+        try:
+            await asyncio.sleep(0.5)  # прокси ещё меняет параметры после поиска служб
+            lo, hi = round(self.interval * 0.8 / 1.25), round(self.interval * 1.2 / 1.25)
+            await self._client.set_connection_params(lo, hi, 0, 600)
+        except Exception as e:  # noqa: BLE001
+            _LOGGER.debug("Ёлка: интервал связи не изменён: %s", e)
 
     def _on_notify(self, _c, _d) -> None:
         self._ack.set()
@@ -143,6 +172,8 @@ class TreeController:
 
     async def _send(self, payload: bytes, family: int = 0x0A) -> None:
         """Пакеты Zengge: первый до 196 байт, продолжения с номером."""
+        if not self._client or not self._client.is_connected:
+            raise ConnectionError("связь с гирляндой оборвалась")
         self._seq = (self._seq + 1) & 0xFF
         cap = min(196, max(20, (self._client.mtu_size or 23) - 4)) if (self._client.mtu_size or 0) > 60 else 182
         n, first = len(payload), cap - 8
@@ -156,19 +187,31 @@ class TreeController:
                 chunk = payload[o : o + step]
                 idx = k | (0x8000 if k == len(offs) else 0)
                 pk.append(bytes([0x40, self._seq, idx >> 8, idx & 255, len(chunk)]) + chunk)
-        for p in pk:
-            await self._client.write_gatt_char(CHAR_WRITE, p, response=False)
+        for k, p in enumerate(pk, 1):
+            wait = self._next - time.monotonic()
+            if wait > 0:
+                await asyncio.sleep(wait)
+            sure = self.ack == 2 or (self.ack == 1 and k == len(pk))
+            await self._client.write_gatt_char(CHAR_WRITE, p, response=sure)
+            self._next = time.monotonic() + self.gap
 
     async def _sync(self, timeout: float = 4.0) -> float:
         """Спросить состояние: ответ приходит, когда очередь кадров разобрана."""
         self._ack.clear()
         t = time.monotonic()
+        self._asked = self._lag = None
         await self._send(bytes([0xEA, 0x81, 0x8A, 0x8B]))
         try:
             await asyncio.wait_for(self._ack.wait(), timeout)
         except TimeoutError:
             _LOGGER.debug("Ёлка: нет ответа на запрос состояния")
         return time.monotonic() - t
+
+    async def _wait_answer(self) -> None:
+        try:
+            await asyncio.wait_for(self._ack.wait(), 3)
+        except TimeoutError:
+            raise ConnectionError("гирлянда перестала отвечать") from None
 
     async def _power(self, on: bool) -> None:
         p = bytes([0x3B, 0x23 if on else 0x24, 0, 0, 0, 0, 0, 0, 0, 0x32, 0, 0])
@@ -184,7 +227,7 @@ class TreeController:
         """E1 04. mode > 0: гирлянда дальше анимирует рисунок сама."""
         b = self.brightness / 255
         o = bytearray([0xE1, 0x04, 1, mode, 1, density, speed, 0, len(cols)])
-        for h, s, v in cols:
+        for h, s, v in fx.slots(cols):
             q = (int(h) % 360) << 7 | int(s)
             o += bytes([0, q >> 8, q & 255, (max(1, round(v * b)) if v else 0), 0x64])
         await self._send(bytes(o))
@@ -277,22 +320,24 @@ class TreeController:
                 self.error = str(e) or type(e).__name__
                 _LOGGER.log(logging.WARNING if fails == 1 else logging.DEBUG, "Ёлка: %s", self.error)
                 await self._disconnect()
-                await asyncio.sleep(min(60, 4 * fails))
+                await self._woken(min(20, 3 * fails))
 
     async def _play(self) -> bool:
         """Крутит кадры. True = всё сделано, соединение отпущено."""
         await self._power(self.on or self._overlay is not None)
-        fps, missed = 8.0, 0
+        fps = min(8.0, self.fps_max)
         while True:
             gid = self._gen_id
             self._wake.clear()
             gen, dark = self._make() if self.on else (None, False)
+            dark = dark and not self.full
             self.notify()
             if self.on:
                 await self._power(True)
-            await self._segs(1 if dark else 2)
+            if self.on or self._overlay is not None:  # при выключении память контроллера не трогаем
+                await self._segs(1 if dark else 2)
             start = tick = mark = time.monotonic()
-            sent = 0
+            sent = shown = 0
             while gid == self._gen_id:
                 self.ctx.fps, self.ctx.speed = fps, self.speed / 100
                 if self._overlay is not None:
@@ -330,28 +375,28 @@ class TreeController:
                         continue
                     await self._disconnect()
                     return gid == self._gen_id and self._overlay is None
+                begun = time.monotonic()
                 await self._frame(cols)
                 sent += 1
+                # Окно: гирлянда отвечает на запрос, когда разобрала кадры перед ним. Без этого
+                # очередь прокси переполняется, куски кадров теряются и контроллер зависает.
+                if self.ack:
+                    took = time.monotonic() - begun  # сам кадр ждал подтверждения, очереди нет
+                    fps = max(FPS_MIN, fps * 0.9) if took > 1 / fps else min(self.fps_max, fps + 0.1)
+                elif sent % self.window == 0:
+                    if self._asked is not None:
+                        await self._wait_answer()
+                    if self._lag is not None:
+                        fps = max(FPS_MIN, fps * 0.9) if self._lag > 0.35 else min(self.fps_max, fps + 0.1)
+                    self._ack.clear()
+                    self._lag, self._asked = None, time.monotonic()
+                    await self._send(bytes([0xEA, 0x81, 0x8A, 0x8B]))
                 now = time.monotonic()
                 self.live = (now, cols, dark)
                 if now - mark > 5:
-                    self.fps = round(sent / (now - mark), 1)
-                    # проверка связи не останавливает кадры
-                    if self._asked is not None:
-                        missed += 1
-                        fps = max(FPS_MIN, fps * 0.8)
-                        if missed >= 4:
-                            raise ConnectionError("гирлянда перестала отвечать")
-                    else:
-                        missed = 0
-                        if self._lag is not None and self._lag > 0.6:
-                            fps = max(FPS_MIN, fps * 0.85)
-                        elif self._lag is not None and self._lag < 0.3:
-                            fps = min(FPS_MAX, fps + 0.5)
-                    self._lag, self._asked = None, time.monotonic()
-                    await self._send(bytes([0xEA, 0x81, 0x8A, 0x8B]))
+                    self.fps = round((sent - shown) / (now - mark), 1)
                     self.notify()
-                    mark, sent = time.monotonic(), 0
+                    mark, shown = now, sent
                 if self._timer and time.monotonic() - self._timer[0] > self._timer[1] + 25:
                     self._timer = None
                     break
