@@ -1,0 +1,1 @@
+{"config":{"step":{"user":{"title":"Ёлка","data":{"address":"Bluetooth-адрес гирлянды","power_sensor":"Датчик мощности"}}},"abort":{"already_configured":"Уже добавлено","single_instance_allowed":"Уже добавлено"}}}

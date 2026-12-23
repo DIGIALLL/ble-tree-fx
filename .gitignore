@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+secrets.yaml
+.esphome/
+*.mp4
+*.log
+maplog.json
+*.npy

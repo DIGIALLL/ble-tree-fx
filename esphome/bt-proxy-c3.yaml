@@ -1,0 +1,41 @@
+# Bluetooth-прокси для Home Assistant, ESP32-C3 SuperMini
+esphome:
+  name: bt-proxy-c3
+  friendly_name: Bluetooth прокси C3
+
+esp32:
+  board: esp32-c3-devkitm-1
+  framework:
+    type: esp-idf
+
+logger:
+  hardware_uart: USB_SERIAL_JTAG
+
+api:
+  encryption:
+    key: !secret bt_proxy_api_key
+
+ota:
+  - platform: esphome
+    password: !secret bt_proxy_ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  output_power: 8.5dB  # без этого на SuperMini бывает Auth Expired
+
+esp32_ble_tracker:
+  scan_parameters:
+    active: true
+
+bluetooth_proxy:
+  active: true
+
+sensor:
+  - platform: wifi_signal
+    name: Wi-Fi сигнал
+    update_interval: 60s
+
+button:
+  - platform: restart
+    name: Перезагрузка

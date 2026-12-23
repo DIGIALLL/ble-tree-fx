@@ -1,0 +1,13 @@
+{
+  "domain": "tree_fx",
+  "name": "Ёлка: анимации",
+  "codeowners": [],
+  "config_flow": true,
+  "dependencies": ["bluetooth"],
+  "documentation": "https://www.home-assistant.io/integrations/bluetooth",
+  "integration_type": "device",
+  "iot_class": "local_push",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "1.0.0"
+}

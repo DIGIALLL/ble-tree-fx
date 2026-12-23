@@ -1,0 +1,13 @@
+# Примеры автоматизаций
+- alias: "Ёлка: новогодний отсчёт"
+  triggers: [{trigger: time, at: "23:58:55"}]
+  conditions: "{{ now().month == 12 and now().day == 31 }}"
+  actions:
+    - action: light.turn_on
+      target: {entity_id: light.elka}
+      data: {effect: "Новогодний отсчёт", brightness_pct: 100}
+
+# Замени датчик на свой. Комета пролетит поверх любого эффекта.
+- alias: "Ёлка: комета при звонке в дверь"
+  triggers: [{trigger: state, entity_id: binary_sensor.doorbell, to: "on"}]
+  actions: [{action: tree_fx.comet, data: {hue: 200}}]

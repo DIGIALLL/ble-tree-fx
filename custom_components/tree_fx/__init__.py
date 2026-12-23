@@ -1,0 +1,36 @@
+"""Анимации для ёлочной гирлянды Surplife (IOTBT, продукт 170)."""
+import voluptuous as vol
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import Platform
+from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.helpers import config_validation as cv
+
+from .const import CONF_ADDRESS, CONF_POWER, DOMAIN
+from .controller import TreeController
+
+PLATFORMS = [Platform.LIGHT, Platform.NUMBER, Platform.BUTTON]
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    ctl = TreeController(hass, entry.data[CONF_ADDRESS].upper(), entry.data.get(CONF_POWER))
+    entry.runtime_data = ctl
+
+    async def timer(call: ServiceCall) -> None:
+        ctl.timer(call.data["minutes"] * 60)
+
+    async def comet(call: ServiceCall) -> None:
+        ctl.comet(call.data["hue"])
+
+    hass.services.async_register(DOMAIN, "timer", timer, vol.Schema({vol.Required("minutes"): vol.All(vol.Coerce(float), vol.Range(0, 600))}))
+    hass.services.async_register(DOMAIN, "comet", comet, vol.Schema({vol.Optional("hue", default=45): vol.All(vol.Coerce(int), vol.Range(0, 359))}))
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    return True
+
+
+async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    if ok:
+        await entry.runtime_data.stop()
+        hass.services.async_remove(DOMAIN, "timer")
+        hass.services.async_remove(DOMAIN, "comet")
+    return ok

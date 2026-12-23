@@ -1,0 +1,601 @@
+# Нужны карточки lovelace-mushroom. Сущности: light.elka и т.д., имена могут отличаться.
+views:
+- title: Ёлка
+  path: elka
+  icon: mdi:pine-tree
+  type: sections
+  max_columns: 3
+  sections:
+  - type: grid
+    cards:
+    - type: heading
+      heading: Ёлка
+      icon: mdi:pine-tree
+      heading_style: title
+    - type: custom:mushroom-light-card
+      entity: light.elka
+      name: Ёлка
+      icon: mdi:pine-tree
+      show_brightness_control: true
+      show_color_control: true
+      use_light_color: false
+      collapsible_controls: false
+      grid_options:
+        columns: 12
+        rows: 2
+    - type: custom:mushroom-template-card
+      primary: '{{ state_attr(''light.elka'',''playing'') or ''Ровный свет'' if is_state(''light.elka'',''on'') else ''Выключена'' }}'
+      secondary: '{% set e=state_attr(''light.elka'',''error'') %}{{ e if e else (''в эфире, '' ~ state_attr(''light.elka'',''fps'') ~ '' кадр/с'' if state_attr(''light.elka'',''connected'') else ''гирлянда
+        свободна'') }}'
+      icon: '{{ ''mdi:alert'' if state_attr(''light.elka'',''error'') else ''mdi:play-circle'' }}'
+      icon_color: '{{ ''red'' if state_attr(''light.elka'',''error'') else ''green'' if is_state(''light.elka'',''on'') else ''disabled'' }}'
+      grid_options:
+        columns: 12
+        rows: 1
+    - type: custom:mushroom-template-card
+      primary: Случайно
+      icon: mdi:shuffle-variant
+      icon_color: purple
+      layout: vertical
+      tap_action:
+        action: perform-action
+        perform_action: light.turn_on
+        data:
+          effect: Случайно
+        target:
+          entity_id: light.elka
+      grid_options:
+        columns: 4
+        rows: 2
+    - type: custom:mushroom-template-card
+      primary: Следующий
+      icon: mdi:skip-next
+      icon_color: blue
+      layout: vertical
+      tap_action:
+        action: perform-action
+        perform_action: button.press
+        target:
+          entity_id: button.elka_sleduiushchii_effekt
+      grid_options:
+        columns: 4
+        rows: 2
+    - type: custom:mushroom-template-card
+      primary: Комета
+      icon: mdi:creation
+      icon_color: amber
+      layout: vertical
+      tap_action:
+        action: perform-action
+        perform_action: button.press
+        target:
+          entity_id: button.elka_kometa
+      grid_options:
+        columns: 4
+        rows: 2
+    - type: tile
+      entity: number.elka_skorost
+      name: Скорость
+      features:
+      - type: numeric-input
+        style: slider
+      grid_options:
+        columns: 12
+        rows: 2
+    - type: tile
+      entity: number.elka_smena_effekta
+      name: '«Случайно»: менять каждые'
+      features:
+      - type: numeric-input
+        style: slider
+      grid_options:
+        columns: 12
+        rows: 2
+  - type: grid
+    cards:
+    - type: heading
+      heading: Игры и физика
+      icon: mdi:gamepad-variant
+      heading_style: title
+    - type: custom:mushroom-template-card
+      primary: Мячик
+      icon: mdi:basketball
+      layout: vertical
+      entity: light.elka
+      icon_color: '{{ ''orange'' if state_attr(''light.elka'',''effect'')==''Мячик'' and is_state(''light.elka'',''on'') else ''disabled'' }}'
+      tap_action:
+        action: perform-action
+        perform_action: light.turn_on
+        target:
+          entity_id: light.elka
+        data:
+          effect: Мячик
+      grid_options:
+        columns: 4
+        rows: 2
+    - type: custom:mushroom-template-card
+      primary: Три мячика
+      icon: mdi:billiards-rack
+      layout: vertical
+      entity: light.elka
+      icon_color: '{{ ''pink'' if state_attr(''light.elka'',''effect'')==''Три мячика'' and is_state(''light.elka'',''on'') else ''disabled'' }}'
+      tap_action:
+        action: perform-action
+        perform_action: light.turn_on
+        target:
+          entity_id: light.elka
+        data:
+          effect: Три мячика
+      grid_options:
+        columns: 4
+        rows: 2
+    - type: custom:mushroom-template-card
+      primary: Змейка
+      icon: mdi:snake
+      layout: vertical
+      entity: light.elka
+      icon_color: '{{ ''green'' if state_attr(''light.elka'',''effect'')==''Змейка'' and is_state(''light.elka'',''on'') else ''disabled'' }}'
+      tap_action:
+        action: perform-action
+        perform_action: light.turn_on
+        target:
+          entity_id: light.elka
+        data:
+          effect: Змейка
+      grid_options:
+        columns: 4
+        rows: 2
+    - type: custom:mushroom-template-card
+      primary: Коллайдер
+      icon: mdi:atom
+      layout: vertical
+      entity: light.elka
+      icon_color: '{{ ''cyan'' if state_attr(''light.elka'',''effect'')==''Коллайдер'' and is_state(''light.elka'',''on'') else ''disabled'' }}'
+      tap_action:
+        action: perform-action
+        perform_action: light.turn_on
+        target:
+          entity_id: light.elka
+        data:
+          effect: Коллайдер
+      grid_options:
+        columns: 4
+        rows: 2
+    - type: custom:mushroom-template-card
+      primary: Вода
+      icon: mdi:waves
+      layout: vertical
+      entity: light.elka
+      icon_color: '{{ ''blue'' if state_attr(''light.elka'',''effect'')==''Вода'' and is_state(''light.elka'',''on'') else ''disabled'' }}'
+      tap_action:
+        action: perform-action
+        perform_action: light.turn_on
+        target:
+          entity_id: light.elka
+        data:
+          effect: Вода
+      grid_options:
+        columns: 4
+        rows: 2
+    - type: custom:mushroom-template-card
+      primary: Песочные часы
+      icon: mdi:timer-sand
+      layout: vertical
+      entity: light.elka
+      icon_color: '{{ ''amber'' if state_attr(''light.elka'',''effect'')==''Песочные часы'' and is_state(''light.elka'',''on'') else ''disabled'' }}'
+      tap_action:
+        action: perform-action
+        perform_action: light.turn_on
+        target:
+          entity_id: light.elka
+        data:
+          effect: Песочные часы
+      grid_options:
+        columns: 4
+        rows: 2
+    - type: custom:mushroom-template-card
+      primary: Лавовая лампа
+      icon: mdi:lava-lamp
+      layout: vertical
+      entity: light.elka
+      icon_color: '{{ ''deep-orange'' if state_attr(''light.elka'',''effect'')==''Лавовая лампа'' and is_state(''light.elka'',''on'') else ''disabled'' }}'
+      tap_action:
+        action: perform-action
+        perform_action: light.turn_on
+        target:
+          entity_id: light.elka
+        data:
+          effect: Лавовая лампа
+      grid_options:
+        columns: 4
+        rows: 2
+    - type: custom:mushroom-template-card
+      primary: Ракета
+      icon: mdi:rocket-launch
+      layout: vertical
+      entity: light.elka
+      icon_color: '{{ ''red'' if state_attr(''light.elka'',''effect'')==''Ракета'' and is_state(''light.elka'',''on'') else ''disabled'' }}'
+      tap_action:
+        action: perform-action
+        perform_action: light.turn_on
+        target:
+          entity_id: light.elka
+        data:
+          effect: Ракета
+      grid_options:
+        columns: 4
+        rows: 2
+    - type: custom:mushroom-template-card
+      primary: Салют
+      icon: mdi:firework
+      layout: vertical
+      entity: light.elka
+      icon_color: '{{ ''purple'' if state_attr(''light.elka'',''effect'')==''Салют'' and is_state(''light.elka'',''on'') else ''disabled'' }}'
+      tap_action:
+        action: perform-action
+        perform_action: light.turn_on
+        target:
+          entity_id: light.elka
+        data:
+          effect: Салют
+      grid_options:
+        columns: 4
+        rows: 2
+  - type: grid
+    cards:
+    - type: heading
+      heading: Природа
+      icon: mdi:weather-snowy
+      heading_style: title
+    - type: custom:mushroom-template-card
+      primary: Снегопад
+      icon: mdi:weather-snowy-heavy
+      layout: vertical
+      entity: light.elka
+      icon_color: '{{ ''light-blue'' if state_attr(''light.elka'',''effect'')==''Снегопад'' and is_state(''light.elka'',''on'') else ''disabled'' }}'
+      tap_action:
+        action: perform-action
+        perform_action: light.turn_on
+        target:
+          entity_id: light.elka
+        data:
+          effect: Снегопад
+      grid_options:
+        columns: 4
+        rows: 2
+    - type: custom:mushroom-template-card
+      primary: Гроза
+      icon: mdi:weather-lightning-rainy
+      layout: vertical
+      entity: light.elka
+      icon_color: '{{ ''blue'' if state_attr(''light.elka'',''effect'')==''Гроза'' and is_state(''light.elka'',''on'') else ''disabled'' }}'
+      tap_action:
+        action: perform-action
+        perform_action: light.turn_on
+        target:
+          entity_id: light.elka
+        data:
+          effect: Гроза
+      grid_options:
+        columns: 4
+        rows: 2
+    - type: custom:mushroom-template-card
+      primary: Огонь
+      icon: mdi:fire
+      layout: vertical
+      entity: light.elka
+      icon_color: '{{ ''deep-orange'' if state_attr(''light.elka'',''effect'')==''Огонь'' and is_state(''light.elka'',''on'') else ''disabled'' }}'
+      tap_action:
+        action: perform-action
+        perform_action: light.turn_on
+        target:
+          entity_id: light.elka
+        data:
+          effect: Огонь
+      grid_options:
+        columns: 4
+        rows: 2
+    - type: custom:mushroom-template-card
+      primary: Северное сияние
+      icon: mdi:creation
+      layout: vertical
+      entity: light.elka
+      icon_color: '{{ ''teal'' if state_attr(''light.elka'',''effect'')==''Северное сияние'' and is_state(''light.elka'',''on'') else ''disabled'' }}'
+      tap_action:
+        action: perform-action
+        perform_action: light.turn_on
+        target:
+          entity_id: light.elka
+        data:
+          effect: Северное сияние
+      grid_options:
+        columns: 4
+        rows: 2
+    - type: custom:mushroom-template-card
+      primary: Сутки
+      icon: mdi:weather-sunset
+      layout: vertical
+      entity: light.elka
+      icon_color: '{{ ''amber'' if state_attr(''light.elka'',''effect'')==''Сутки'' and is_state(''light.elka'',''on'') else ''disabled'' }}'
+      tap_action:
+        action: perform-action
+        perform_action: light.turn_on
+        target:
+          entity_id: light.elka
+        data:
+          effect: Сутки
+      grid_options:
+        columns: 4
+        rows: 2
+    - type: custom:mushroom-template-card
+      primary: Светлячки
+      icon: mdi:bee
+      layout: vertical
+      entity: light.elka
+      icon_color: '{{ ''yellow'' if state_attr(''light.elka'',''effect'')==''Светлячки'' and is_state(''light.elka'',''on'') else ''disabled'' }}'
+      tap_action:
+        action: perform-action
+        perform_action: light.turn_on
+        target:
+          entity_id: light.elka
+        data:
+          effect: Светлячки
+      grid_options:
+        columns: 4
+        rows: 2
+    - type: custom:mushroom-template-card
+      primary: Маяк
+      icon: mdi:lighthouse-on
+      layout: vertical
+      entity: light.elka
+      icon_color: '{{ ''amber'' if state_attr(''light.elka'',''effect'')==''Маяк'' and is_state(''light.elka'',''on'') else ''disabled'' }}'
+      tap_action:
+        action: perform-action
+        perform_action: light.turn_on
+        target:
+          entity_id: light.elka
+        data:
+          effect: Маяк
+      grid_options:
+        columns: 4
+        rows: 2
+    - type: custom:mushroom-template-card
+      primary: Круги на воде
+      icon: mdi:radio-tower
+      layout: vertical
+      entity: light.elka
+      icon_color: '{{ ''cyan'' if state_attr(''light.elka'',''effect'')==''Круги на воде'' and is_state(''light.elka'',''on'') else ''disabled'' }}'
+      tap_action:
+        action: perform-action
+        perform_action: light.turn_on
+        target:
+          entity_id: light.elka
+        data:
+          effect: Круги на воде
+      grid_options:
+        columns: 4
+        rows: 2
+  - type: grid
+    cards:
+    - type: heading
+      heading: Узоры
+      icon: mdi:palette
+      heading_style: title
+    - type: custom:mushroom-template-card
+      primary: Карамель
+      icon: mdi:candycane
+      layout: vertical
+      entity: light.elka
+      icon_color: '{{ ''red'' if state_attr(''light.elka'',''effect'')==''Карамель'' and is_state(''light.elka'',''on'') else ''disabled'' }}'
+      tap_action:
+        action: perform-action
+        perform_action: light.turn_on
+        target:
+          entity_id: light.elka
+        data:
+          effect: Карамель
+      grid_options:
+        columns: 4
+        rows: 2
+    - type: custom:mushroom-template-card
+      primary: Костюм Санты
+      icon: mdi:hat-fedora
+      layout: vertical
+      entity: light.elka
+      icon_color: '{{ ''red'' if state_attr(''light.elka'',''effect'')==''Костюм Санты'' and is_state(''light.elka'',''on'') else ''disabled'' }}'
+      tap_action:
+        action: perform-action
+        perform_action: light.turn_on
+        target:
+          entity_id: light.elka
+        data:
+          effect: Костюм Санты
+      grid_options:
+        columns: 4
+        rows: 2
+    - type: custom:mushroom-template-card
+      primary: Сердцебиение
+      icon: mdi:heart-pulse
+      layout: vertical
+      entity: light.elka
+      icon_color: '{{ ''red'' if state_attr(''light.elka'',''effect'')==''Сердцебиение'' and is_state(''light.elka'',''on'') else ''disabled'' }}'
+      tap_action:
+        action: perform-action
+        perform_action: light.turn_on
+        target:
+          entity_id: light.elka
+        data:
+          effect: Сердцебиение
+      grid_options:
+        columns: 4
+        rows: 2
+    - type: custom:mushroom-template-card
+      primary: Плазма
+      icon: mdi:blur
+      layout: vertical
+      entity: light.elka
+      icon_color: '{{ ''purple'' if state_attr(''light.elka'',''effect'')==''Плазма'' and is_state(''light.elka'',''on'') else ''disabled'' }}'
+      tap_action:
+        action: perform-action
+        perform_action: light.turn_on
+        target:
+          entity_id: light.elka
+        data:
+          effect: Плазма
+      grid_options:
+        columns: 4
+        rows: 2
+    - type: custom:mushroom-template-card
+      primary: Два мира
+      icon: mdi:circle-half-full
+      layout: vertical
+      entity: light.elka
+      icon_color: '{{ ''teal'' if state_attr(''light.elka'',''effect'')==''Два мира'' and is_state(''light.elka'',''on'') else ''disabled'' }}'
+      tap_action:
+        action: perform-action
+        perform_action: light.turn_on
+        target:
+          entity_id: light.elka
+        data:
+          effect: Два мира
+      grid_options:
+        columns: 4
+        rows: 2
+    - type: custom:mushroom-template-card
+      primary: Три планеты
+      icon: mdi:orbit
+      layout: vertical
+      entity: light.elka
+      icon_color: '{{ ''indigo'' if state_attr(''light.elka'',''effect'')==''Три планеты'' and is_state(''light.elka'',''on'') else ''disabled'' }}'
+      tap_action:
+        action: perform-action
+        perform_action: light.turn_on
+        target:
+          entity_id: light.elka
+        data:
+          effect: Три планеты
+      grid_options:
+        columns: 4
+        rows: 2
+    - type: custom:mushroom-template-card
+      primary: Матрица
+      icon: mdi:matrix
+      layout: vertical
+      entity: light.elka
+      icon_color: '{{ ''green'' if state_attr(''light.elka'',''effect'')==''Матрица'' and is_state(''light.elka'',''on'') else ''disabled'' }}'
+      tap_action:
+        action: perform-action
+        perform_action: light.turn_on
+        target:
+          entity_id: light.elka
+        data:
+          effect: Матрица
+      grid_options:
+        columns: 4
+        rows: 2
+    - type: custom:mushroom-template-card
+      primary: Заражение
+      icon: mdi:virus
+      layout: vertical
+      entity: light.elka
+      icon_color: '{{ ''green'' if state_attr(''light.elka'',''effect'')==''Заражение'' and is_state(''light.elka'',''on'') else ''disabled'' }}'
+      tap_action:
+        action: perform-action
+        perform_action: light.turn_on
+        target:
+          entity_id: light.elka
+        data:
+          effect: Заражение
+      grid_options:
+        columns: 4
+        rows: 2
+  - type: grid
+    cards:
+    - type: heading
+      heading: Живая ёлка
+      icon: mdi:home-heart
+      heading_style: title
+    - type: custom:mushroom-template-card
+      primary: Расход электричества
+      icon: mdi:flash
+      layout: vertical
+      entity: light.elka
+      icon_color: '{{ ''yellow'' if state_attr(''light.elka'',''effect'')==''Расход электричества'' and is_state(''light.elka'',''on'') else ''disabled'' }}'
+      tap_action:
+        action: perform-action
+        perform_action: light.turn_on
+        target:
+          entity_id: light.elka
+        data:
+          effect: Расход электричества
+      grid_options:
+        columns: 4
+        rows: 2
+    - type: custom:mushroom-template-card
+      primary: Новогодний отсчёт
+      icon: mdi:party-popper
+      layout: vertical
+      entity: light.elka
+      icon_color: '{{ ''pink'' if state_attr(''light.elka'',''effect'')==''Новогодний отсчёт'' and is_state(''light.elka'',''on'') else ''disabled'' }}'
+      tap_action:
+        action: perform-action
+        perform_action: light.turn_on
+        target:
+          entity_id: light.elka
+        data:
+          effect: Новогодний отсчёт
+      grid_options:
+        columns: 4
+        rows: 2
+    - type: custom:mushroom-template-card
+      primary: Отмена таймера
+      icon: mdi:timer-off
+      icon_color: grey
+      layout: vertical
+      tap_action:
+        action: perform-action
+        perform_action: tree_fx.timer
+        data:
+          minutes: 0
+      grid_options:
+        columns: 4
+        rows: 2
+    - type: custom:mushroom-template-card
+      primary: 5 мин
+      icon: mdi:timer-outline
+      icon_color: green
+      layout: vertical
+      tap_action:
+        action: perform-action
+        perform_action: tree_fx.timer
+        data:
+          minutes: 5
+      grid_options:
+        columns: 4
+        rows: 2
+    - type: custom:mushroom-template-card
+      primary: 15 мин
+      icon: mdi:timer-outline
+      icon_color: green
+      layout: vertical
+      tap_action:
+        action: perform-action
+        perform_action: tree_fx.timer
+        data:
+          minutes: 15
+      grid_options:
+        columns: 4
+        rows: 2
+    - type: custom:mushroom-template-card
+      primary: 30 мин
+      icon: mdi:timer-outline
+      icon_color: green
+      layout: vertical
+      tap_action:
+        action: perform-action
+        perform_action: tree_fx.timer
+        data:
+          minutes: 30
+      grid_options:
+        columns: 4
+        rows: 2
