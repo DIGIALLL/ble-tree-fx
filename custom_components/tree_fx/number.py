@@ -34,4 +34,7 @@ class TreeNumber(TreeEntity, RestoreNumber):
 
     async def async_set_native_value(self, value: float) -> None:
         setattr(self.ctl, self.key, value)
-        self.ctl.notify()
+        if self.key == "speed":
+            self.ctl.refresh()
+        else:
+            self.ctl.notify()

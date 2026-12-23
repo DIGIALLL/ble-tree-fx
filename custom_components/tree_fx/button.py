@@ -19,7 +19,7 @@ class NextButton(TreeEntity, ButtonEntity):
     async def async_press(self) -> None:
         c = self.ctl
         if c.effect != RANDOM:
-            names = [v[0] for k, v in fx.EFFECTS.items() if k not in NO_RANDOM]
+            names = [v[0] for k, v in (fx.EFFECTS | fx.DRAWINGS).items() if k not in NO_RANDOM]
             c.effect = names[(names.index(c.effect) + 1) % len(names)] if c.effect in names else names[0]
         c.on, c._timer = True, None
         c.apply()

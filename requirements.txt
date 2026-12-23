@@ -2,3 +2,6 @@ bleak>=0.22
 numpy
 scipy
 pillow
+# только для tools/music.py:
+# soundcard
+# websockets

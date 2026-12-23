@@ -19,7 +19,7 @@ class TreeLight(TreeEntity, LightEntity, RestoreEntity):
     _attr_supported_color_modes = {ColorMode.HS}
     _attr_color_mode = ColorMode.HS
     _attr_supported_features = LightEntityFeature.EFFECT
-    _attr_effect_list = [EFFECT_OFF, RANDOM, *(v[0] for v in fx.EFFECTS.values())]
+    _attr_effect_list = [EFFECT_OFF, RANDOM, *(v[0] for v in (fx.EFFECTS | fx.DRAWINGS).values())]
 
     def __init__(self, ctl) -> None:
         super().__init__(ctl, "light")
@@ -55,7 +55,8 @@ class TreeLight(TreeEntity, LightEntity, RestoreEntity):
     def extra_state_attributes(self):
         k = self.ctl.playing
         return {
-            "playing": "Таймер" if k == "timer" else fx.EFFECTS[k][0] if k else None,
+            "playing": "Таймер" if k == "timer" else (fx.EFFECTS | fx.DRAWINGS)[k][0] if k else None,
+            "self_running": k in fx.DRAWINGS and self.ctl.on,
             "connected": self.ctl.connected,
             "fps": self.ctl.fps,
             "error": self.ctl.error,
@@ -75,7 +76,7 @@ class TreeLight(TreeEntity, LightEntity, RestoreEntity):
         if restart or not was or not c.effect:
             c.apply()
         else:
-            c.notify()
+            c.refresh()
 
     async def async_turn_off(self, **kw) -> None:
         self.ctl.on, self.ctl._timer = False, None

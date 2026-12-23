@@ -7,8 +7,17 @@ from homeassistant.helpers import config_validation as cv
 
 from .const import CONF_ADDRESS, CONF_POWER, DOMAIN
 from .controller import TreeController
+from .live import async_setup_live
 
 PLATFORMS = [Platform.LIGHT, Platform.NUMBER, Platform.BUTTON]
+
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+
+async def async_setup(hass: HomeAssistant, config) -> bool:
+    await async_setup_live(hass)
+    return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

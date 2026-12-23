@@ -9,6 +9,7 @@ import json
 import math
 import os
 import random
+import time
 
 pi, tau, sin, cos = math.pi, math.tau, math.sin, math.cos
 with open(os.path.join(os.path.dirname(__file__), "treemap.json"), encoding="utf-8") as _f:
@@ -29,6 +30,16 @@ class Ctx:
     def __init__(self, fps: float = 12.0) -> None:
         self.fps = fps
         self.speed = 1.0
+        self.bands: list[float] = [0.0] * 8  # громкость по частотам, 0..1
+        self.beat = 0  # счётчик ударов
+        self.heard = -99.0  # когда пришёл последний звук
+
+    def sound(self) -> list[float]:
+        """Полосы; если звука нет больше 2 с, тихая волна, чтобы ёлка не гасла."""
+        now = time.monotonic()
+        if now - self.heard < 2:
+            return self.bands
+        return [0.16 + 0.1 * sin(now * 1.3 + k * 0.8) for k in range(8)]
 
     @property
     def dt(self) -> float:
@@ -665,6 +676,131 @@ def comet(c, hue=45):
         yield [col(hue, clip((p - i) / 9), clip(1 - (p - i) / 34) ** 1.5) if p >= i else OFF for i in N]
 
 
+def music_level(c):
+    """Столб по басам, цвет меняется с каждым ударом."""
+    lv, peak, hue = 0.0, 0.0, 200.0
+    beat = c.beat
+    while True:
+        b = c.sound()
+        v = clip(max(b[0], b[1]) * 0.8 + sum(b) / 40)
+        lv = max(v, lv - 1.6 * c.dt)
+        peak = max(lv, peak - 0.35 * c.dt)
+        if beat != c.beat:
+            beat, hue = c.beat, (hue + 47) % 360
+        o = []
+        for i in N:
+            y = Y[i] / TOP
+            if abs(y - peak) < 0.045:
+                o.append((0, 0, 100))
+            elif y < lv:
+                o.append(col(hue + 70 * y, 1, 0.45 + 0.55 * y / max(lv, 0.05)))
+            else:
+                o.append(col(hue + 180, 1, 0.03))
+        yield o
+
+
+def music_bands(c):
+    """Эквалайзер вокруг ёлки: 8 секторов, басы спереди."""
+    cur = [0.0] * 8
+    while True:
+        b = c.sound()
+        cur = [max(v, q - 1.8 * c.dt) for v, q in zip(b, cur)]
+        o = []
+        for i in N:
+            k = int(abs(adiff(A[i], pi / 2)) / pi * 7.99)  # симметрично влево и вправо
+            y, v = Y[i] / TOP, cur[k]
+            o.append(col(k * 38, 1, 0.5 + 0.5 * y / max(v, 0.05)) if y < v else col(k * 38, 1, 0.03))
+        yield o
+
+
+def music_pulse(c):
+    """От каждого удара из середины расходится кольцо."""
+    rings, beat, hue = [], c.beat, 0
+    while True:
+        b = c.sound()
+        if beat != c.beat:
+            beat, hue = c.beat, (hue + 67) % 360
+            rings.append([0.0, hue])
+        for q in rings:
+            q[0] += 0.75 * c.dt
+        rings = [q for q in rings if q[0] < 0.75][-4:]
+        base = 0.05 + 0.3 * sum(b[2:]) / 6
+        o = []
+        for i in N:
+            d = dist(i, 0, 0.33, 0)
+            v, h = base, hue + 200
+            for r, hh in rings:
+                k = clip(1 - abs(d - r) / 0.09) * (1 - r)
+                if k > v:
+                    v, h = k, hh
+            o.append(col(h, 1, v))
+        yield o
+
+
+# --- рисунки: отправляются один раз, дальше их анимирует сама гирлянда (режимы E1 04)
+FLOW, TWINKLE, BREATHE, WINK, PILE = 1, 3, 4, 6, 8
+
+
+def draw_candy():
+    return [(0, 100, 100) if i // 5 % 2 else (0, 0, 80) for i in N]
+
+
+def draw_sky():
+    return [(0, 0, 100) if i % 4 == 0 else (215, 70, 90) if i % 4 == 2 else (228, 100, 45) for i in N]
+
+
+def draw_embers():
+    return [col(42 - 40 * clip(Y[i] / TOP), 1, 1 - 0.55 * Y[i]) for i in N]
+
+
+def draw_sweets():
+    return [((0, 45, 120, 195, 285)[i % 5], 100, 100) for i in N]
+
+
+def draw_rainbow():
+    return [(int(i * 360 / 150), 100, 100) for i in N]
+
+
+def draw_forest():
+    return [(0, 0, 90) if i % 6 == 0 else (0, 100, 100) if i % 11 == 3 else (125, 100, 45) for i in N]
+
+
+# ключ: (название, рисунок, режим, плотность)
+DRAWINGS = {
+    "d_candy": ("Леденец", draw_candy, FLOW, 80),
+    "d_rainbow": ("Радуга", draw_rainbow, FLOW, 80),
+    "d_sky": ("Звёздное небо", draw_sky, TWINKLE, 60),
+    "d_embers": ("Угольки", draw_embers, BREATHE, 70),
+    "d_sweets": ("Конфеты", draw_sweets, WINK, 70),
+    "d_pile": ("Накопление", draw_rainbow, PILE, 80),
+    "d_forest": ("Зимний лес", draw_forest, 0, 80),
+}
+
+
+def preview_drawing(key):
+    """Приблизительная имитация режимов гирлянды: генератор для просмотра без железа."""
+
+    def gen(c):
+        _, fn, mode, dens = DRAWINGS[key]
+        base, t = fn(), 0.0
+        ph = [random.random() * tau for _ in N]
+        while True:
+            t += c.dt
+            if mode == FLOW:
+                k = int(t * 12) % 150
+                yield base[-k:] + base[:-k] if k else list(base)
+            elif mode == PILE:
+                n = int(t * 40) % 300
+                yield [q if i < n else OFF for i, q in enumerate(base)]
+            elif mode in (TWINKLE, BREATHE, WINK):
+                w = 2.0 if mode == BREATHE else 5.0
+                yield [(h, s, int(v * (0.25 + 0.75 * (0.5 + 0.5 * sin(t * w + ph[i]))))) for i, (h, s, v) in enumerate(base)]
+            else:
+                yield list(base)
+
+    return gen
+
+
 # ключ: (название, функция, погасить верх)
 EFFECTS = {
     "ball": ("Мячик", ball, True),
@@ -693,5 +829,8 @@ EFFECTS = {
     "ripple": ("Круги на воде", ripple, False),
     "hourglass": ("Песочные часы", hourglass, True),
     "level": ("Расход электричества", level, True),
+    "music_level": ("Музыка: столб", music_level, True),
+    "music_bands": ("Музыка: эквалайзер", music_bands, True),
+    "music_pulse": ("Музыка: волны", music_pulse, False),
     "countdown": ("Новогодний отсчёт", countdown, True),
 }

@@ -16,8 +16,9 @@ from . import effects as fx
 from .const import CHAR_NOTIFY, CHAR_WRITE, POWER_MAX, RANDOM
 
 _LOGGER = logging.getLogger(__name__)
-NAMES = {v[0]: k for k, v in fx.EFFECTS.items()}
-NO_RANDOM = {"level", "countdown"}
+NAMES = {v[0]: k for k, v in (fx.EFFECTS | fx.DRAWINGS).items()}
+NO_RANDOM = {"level", "countdown", "music_level", "music_bands", "music_pulse"}
+MODES_HOLD = 5  # с: сколько держать связь после рисунка
 FPS_MAX, FPS_MIN = 12.0, 4.0
 
 
@@ -47,6 +48,8 @@ class TreeController:
         self._overlay = None
         self._timer: tuple[float, float] | None = None
         self._listeners: set = set()
+        self._repeat = False
+        self.live: tuple[float, list, bool] | None = None  # последний кадр для 3D-вида
 
     # --- связь с сущностями
     @callback
@@ -68,6 +71,21 @@ class TreeController:
         if self._task is None or self._task.done():
             self._task = self.hass.async_create_background_task(self._run(), "tree_fx")
         self.notify()
+
+    @callback
+    def refresh(self) -> None:
+        """Яркость или скорость изменились: рисунок в гирлянде надо отправить заново."""
+        if self.playing in fx.DRAWINGS and not self._timer:
+            self._repeat = True
+            self.apply()
+        else:
+            self.notify()
+
+    @callback
+    def hear(self, bands: list[float], beat: bool) -> None:
+        self.ctx.bands = (bands + [0.0] * 8)[:8]
+        self.ctx.beat += bool(beat)
+        self.ctx.heard = time.monotonic()
 
     @callback
     def comet(self, hue: float) -> None:
@@ -162,9 +180,10 @@ class TreeController:
             self._segments = n
             await asyncio.sleep(0.4)
 
-    async def _frame(self, cols) -> None:
+    async def _frame(self, cols, mode: int = 0, density: int = 0x50, speed: int = 0x64) -> None:
+        """E1 04. mode > 0: гирлянда дальше анимирует рисунок сама."""
         b = self.brightness / 255
-        o = bytearray([0xE1, 0x04, 1, 0, 1, 0x50, 0x64, 0, len(cols)])
+        o = bytearray([0xE1, 0x04, 1, mode, 1, density, speed, 0, len(cols)])
         for h, s, v in cols:
             q = (int(h) % 360) << 7 | int(s)
             o += bytes([0, q >> 8, q & 255, (max(1, round(v * b)) if v else 0), 0x64])
@@ -195,17 +214,51 @@ class TreeController:
             self.playing = None
             return None, False
         if self.effect == RANDOM:
-            pool = [k for k in fx.EFFECTS if k not in NO_RANDOM and k != self.playing]
-            key = random.choice(pool)
+            pool = [k for k in (*fx.EFFECTS, *fx.DRAWINGS) if k not in NO_RANDOM and k != self.playing]
+            key = self.playing if self._repeat and self.playing else random.choice(pool)
         else:
             key = NAMES[self.effect]
-        self.playing = key
+        self.playing, self._repeat = key, False
+        if key in fx.DRAWINGS:
+            return None, False
         _, fn, dark = fx.EFFECTS[key]
         if key == "level":
             return fn(self.ctx, self._power_level), dark
         if key == "countdown":
             return fn(self.ctx, self._to_midnight), dark
         return fn(self.ctx), dark
+
+    async def _woken(self, seconds: float) -> bool:
+        """Ждать; True = за это время что-то поменяли."""
+        try:
+            await asyncio.wait_for(self._wake.wait(), seconds)
+        except TimeoutError:
+            return False
+        self._wake.clear()
+        return True
+
+    def preview(self):
+        """Что показывать в 3D-виде, пока кадры не идут: (ключ, генератор, погасить верх)."""
+        ctx = fx.Ctx(8)
+        ctx.speed = self.speed / 100
+        k = self.playing or NAMES.get(self.effect or "")
+        if not self.on:
+            return "off", None, False
+        if self._timer:
+            t0, dur = self._timer
+            return "timer", fx.progress(ctx, lambda: (time.monotonic() - t0) / dur), True
+        if k in fx.DRAWINGS:
+            return k, fx.preview_drawing(k)(ctx), False
+        if k not in fx.EFFECTS:
+            return "solid", None, False
+        _, fn, dark = fx.EFFECTS[k]
+        if k == "level":
+            return k, fn(ctx, self._power_level), dark
+        if k == "countdown":
+            return k, fn(ctx, self._to_midnight), dark
+        if k.startswith("music"):
+            return k, fn(self.ctx), dark
+        return k, fn(ctx), dark
 
     async def _run(self) -> None:
         fails = 0
@@ -253,6 +306,19 @@ class TreeController:
                     await self._sync()
                     await self._disconnect()
                     return gid == self._gen_id and self._overlay is None
+                elif self.playing in fx.DRAWINGS:
+                    _, draw, mode, dens = fx.DRAWINGS[self.playing]
+                    await self._frame(draw(), mode, dens, max(5, min(100, round(self.speed / 3))))
+                    await self._sync()
+                    self.fps = 0.0
+                    if await self._woken(MODES_HOLD):
+                        continue
+                    # дальше гирлянда справляется сама, связь не нужна
+                    await self._disconnect()
+                    if self.effect == RANDOM:
+                        await self._woken(max(1, self.cycle - MODES_HOLD))
+                        return False
+                    return gid == self._gen_id and self._overlay is None
                 elif gen is not None:
                     cols = next(gen)
                 else:
@@ -260,16 +326,14 @@ class TreeController:
                     await self._sync()
                     self.fps = 0.0
                     # ровный цвет: через 5 секунд отпускаем гирлянду для приложения
-                    try:
-                        await asyncio.wait_for(self._wake.wait(), 5)
-                        self._wake.clear()
+                    if await self._woken(5):
                         continue
-                    except TimeoutError:
-                        await self._disconnect()
-                        return gid == self._gen_id and self._overlay is None
+                    await self._disconnect()
+                    return gid == self._gen_id and self._overlay is None
                 await self._frame(cols)
                 sent += 1
                 now = time.monotonic()
+                self.live = (now, cols, dark)
                 if now - mark > 5:
                     self.fps = round(sent / (now - mark), 1)
                     # проверка связи не останавливает кадры

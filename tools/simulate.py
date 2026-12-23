@@ -7,6 +7,7 @@ import colorsys
 import os
 import random
 import sys
+import time
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
@@ -42,14 +43,32 @@ def label(im, xy, text):
     ImageDraw.Draw(im).text(xy, text, font=font, fill="white")
 
 
-out, keys = sys.argv[1], sys.argv[2:] or list(E.EFFECTS)
+out, keys = sys.argv[1], sys.argv[2:] or [*E.EFFECTS, *E.DRAWINGS]
 random.seed(4)
-gens = [(E.EFFECTS[k][0], E.EFFECTS[k][1](E.Ctx(12)), E.EFFECTS[k][2]) for k in keys]
+ctx = E.Ctx(12)
+
+
+def make(k):
+    if k in E.DRAWINGS:
+        return E.DRAWINGS[k][0] + " *", E.preview_drawing(k)(ctx), False
+    return E.EFFECTS[k][0], E.EFFECTS[k][1](ctx), E.EFFECTS[k][2]
+
+
+def fake_sound(n):
+    """Ритм 120 ударов в минуту для музыкальных эффектов."""
+    t = n / 12 % 0.5
+    ctx.beat += t < 1 / 24
+    ctx.heard = time.monotonic()
+    ctx.bands = [max(0.1, (1 - k / 11) * np.exp(-t * (3 + k)) + 0.12 * np.sin(n / 5 + k)) for k in range(8)]
+
+
+gens = [make(k) for k in keys]
 if out.endswith(".gif"):
     per = min(6, len(gens))
     rows = -(-len(gens) // per)
     seq = []
     for n in range(24 + 48):
+        fake_sound(n)
         im = Image.new("RGB", (W * per, (H + 22) * rows))
         for i, (name, g, dark) in enumerate(gens):
             cols = next(g)
@@ -65,6 +84,7 @@ else:
         ox, oy = i % 2 * (W * 6 + 12), i // 2 * (H + 26)
         label(sheet, (ox + 6, oy + 2), name + ("  (верх погашен)" if dark else ""))
         for n in range(171):
+            fake_sound(n)
             cols = next(g)
             if n in (20, 45, 70, 95, 120, 170):
                 sheet.paste(draw(cols, dark), (ox + (20, 45, 70, 95, 120, 170).index(n) * W, oy + 22))

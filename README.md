@@ -2,8 +2,8 @@
 
 **EN summary.** Position-mapped animations on a cheap Bluetooth Christmas string (Surplife app, Zengge controller,
 `IOTBT…`, product 170) with its **stock USB controller**: no soldering, no custom firmware on the garland. The repo has a
-phone-camera mapping tool, 27 effects that use each bulb's real position, a simulator, a Home Assistant integration
-that works through an ESP32-C3 Bluetooth proxy, and [protocol notes](docs/protocol.md). Verified on **one** garland.
+phone-camera mapping tool, 30 effects that use each bulb's real position (3 react to PC audio), 7 drawings the garland
+animates by itself, a simulator, a Home Assistant integration with a live 3D card that works through an ESP32-C3 Bluetooth proxy, and [protocol notes](docs/protocol.md). Verified on **one** garland.
 Streaming from a PC ran at 15 fps; streaming through the proxy is still **experimental** and drops out.
 The rest is in Russian.
 
@@ -18,9 +18,11 @@ The rest is in Russian.
 | Свой цвет каждой лампочке на заводском контроллере | ✅ работает |
 | Анимация с ПК по Bluetooth | ✅ 15 кадр/с без ошибок |
 | Карта ёлки по видео с телефона | ✅ 126–127 лампочек из 200 найдены, остальные достроены по соседям |
-| 27 эффектов | ✅ проверены в имитации, на живой ёлке пока только часть |
+| 30 эффектов по карте | ✅ проверены в имитации, на живой ёлке пока только часть |
 | Анимация из Home Assistant через прокси ESP32-C3 | ⚠️ 5–12 кадр/с, бывают обрывы |
-| Рисунок, который анимирует сама гирлянда (`garland.py draw`) | ❔ формат известен, у нас не проверен |
+| 7 рисунков, которые гирлянда анимирует сама, без постоянной связи | ❔ логика проверена на заглушке, на гирлянде ещё нет |
+| Живой 3D-вид в Home Assistant | ✅ |
+| Музыка с ПК | ⚠️ проверена с искусственным ритмом, с настоящим звуком ещё нет |
 
 **Открытая проблема.** Во время теста через прокси на яркости 100 % гирлянда погасла и пропала из эфира.
 Причина не установлена: просадка питания USB или зависание контроллера. Начинай с яркости 30–40 %.
@@ -75,10 +77,22 @@ python tools/garland.py probe AA:BB:CC:DD:EE:FF
 - ползунки скорости и времени смены эффекта, кнопки «Следующий» и «Комета»;
 - `tree_fx.timer`: ёлка наполняется заданное время, в конце салют;
 - `tree_fx.comet`: комета поверх любого эффекта, удобно для уведомлений;
+- живой 3D-вид: что сейчас на ёлке, можно вращать (карточка `custom:tree-fx-card`, ставится вместе с интеграцией);
+- «Без постоянной связи»: рисунок отправляется один раз, дальше гирлянда крутит его сама, а Bluetooth свободен;
+- «Музыка с ПК»: программа `tools/music.py` слушает звук компьютера и шлёт в HA только громкость по частотам;
 - «Расход электричества»: высота столба по датчику мощности;
 - «Новогодний отсчёт»: полоса растёт последнюю минуту, в полночь салют.
 
 [Все эффекты картинками](docs/img/effects.jpg). Свой эффект: генератор в `effects.py`, который отдаёт 150 цветов.
+
+### Музыка
+
+```
+pip install soundcard websockets
+set HA_URL=http://homeassistant.local:8123
+set HA_TOKEN=<долгоживущий токен из профиля HA>
+python tools/music.py
+```
 
 ## Ограничения
 
@@ -98,7 +112,8 @@ python tools/garland.py probe AA:BB:CC:DD:EE:FF
 ## Источники
 
 - [8none1/lednetwf_ble](https://github.com/8none1/lednetwf_ble) (MIT): транспорт, семейства продуктов, основа для понимания протокола.
-- [NathanBland/ha-surplife-ble](https://github.com/NathanBland/ha-surplife-ble) (MIT): независимо описали `E1 04`, включая режимы анимации.
+- [NathanBland/ha-surplife-ble](https://github.com/NathanBland/ha-surplife-ble) (MIT): независимо описали `E1 04`, включая режимы анимации. На них сделан раздел «Без постоянной связи».
+- [hoppertje/led-3d-effects](https://github.com/hoppertje/led-3d-effects) (MIT): идея живого 3D-вида и музыки. Код написан заново.
 - Идеи эффектов: [xmastree2020](https://github.com/standupmaths/xmastree2020), [xmastree2021](https://github.com/standupmaths/xmastree2021),
   [GSD6338/XmasTree](https://github.com/GSD6338/XmasTree), [TreeSnake](https://github.com/Edward-Muir/TreeSnake). Код эффектов написан заново.
 
