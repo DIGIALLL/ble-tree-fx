@@ -24,6 +24,7 @@ ota:
     password: !secret bt_proxy_ota_password
 
 wifi:
+  post_connect_roaming: false  # иначе C3 уходит искать другие точки Wi-Fi (до 3 раз, через каждые 5 минут)
   ssid: !secret wifi_ssid
   password: !secret wifi_password
   output_power: 8.5dB  # без этого на SuperMini бывает Auth Expired

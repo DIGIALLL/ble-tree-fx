@@ -21,6 +21,8 @@ class Fake:
     log: list = []
     links = 0
     mute = False
+    drop = 0  # терять каждый n-й ответ, как прокси при заминке Wi-Fi
+    asks = 0
 
     def __init__(self):
         Fake.links += 1
@@ -33,7 +35,9 @@ class Fake:
         if p[0] == 0 or p[2:4] == b"\0\0":
             body = p[8:]
             Fake.log.append(bytes(body))
-            if body[:2] == b"\xea\x81" and not Fake.mute:
+            if body[:2] == b"\xea\x81":
+                Fake.asks += 1
+            if body[:2] == b"\xea\x81" and not Fake.mute and not (Fake.drop and Fake.asks % Fake.drop == 0):
                 asyncio.get_running_loop().call_later(0.01, self.cb, None, b"{}")
 
     async def set_connection_params(self, *p):
@@ -48,7 +52,7 @@ async def connect(*_a, **_k):
 
 
 def make():
-    Fake.log, Fake.links, Fake.mute = [], 0, False
+    Fake.log, Fake.links, Fake.mute, Fake.drop, Fake.asks = [], 0, False, 0, 0
     hass = MagicMock()
     hass.async_create_background_task = lambda c, _n: asyncio.get_running_loop().create_task(c)
     ct.establish_connection = connect
@@ -120,9 +124,22 @@ async def test_silent_garland_reconnects():
     c.on, c.effect = True, "Плазма"
     Fake.mute = True
     c.apply()
-    await asyncio.sleep(9)
+    await asyncio.sleep(11)
     await c.stop()
     assert any("перестала отвечать" in e for e in ct_err), ct_err
+
+
+async def test_lost_answer_keeps_link():
+    c = make()
+    Fake.drop = 3
+    c.on, c.effect = True, "Плазма"
+    c.apply()
+    await asyncio.sleep(8)
+    try:
+        assert Fake.links == 1 and not c.error, (Fake.links, c.error)
+        assert c.lost >= 2 and len(frames()) >= 10, (c.lost, len(frames()))
+    finally:
+        await c.stop()
 
 
 async def test_window_limits_queue():
@@ -136,7 +153,7 @@ async def test_window_limits_queue():
     n = len(frames())
     await asyncio.sleep(2.5)
     assert len(frames()) - n <= 2 * ct.WINDOW, len(frames()) - n
-    await asyncio.sleep(1.5)
+    await asyncio.sleep(6.5)
     assert c.error, "разрыв замечен"
     await c.stop()
 

@@ -19,6 +19,10 @@ _LOGGER = logging.getLogger(__name__)
 NAMES = {v[0]: k for k, v in (fx.EFFECTS | fx.DRAWINGS).items()}
 NO_RANDOM = {"level", "countdown", "music_level", "music_bands", "music_pulse"}
 WINDOW = 1  # кадров между проверками: в пути до 10 пакетов, в очереди прокси на C3 их 12
+ASK = bytes([0xEA, 0x81, 0x8A, 0x8B])  # запрос состояния
+# с ждать ответа, потом спросить снова. Wi-Fi прокси замирает на срок до 4 с; запросов не больше 5:
+# после заминки они приходят на прокси пачкой вместе с кадром, а очередь там 10-12 пакетов
+ASK_WAITS = (0.7, 1.0, 1.5, 2.0, 2.0)
 MODES_HOLD = 5  # с: сколько держать связь после рисунка
 FPS_MAX, FPS_MIN = 6.0, 4.0  # C3 передаёт один пакет за сеанс связи, это около 30 в секунду
 
@@ -55,6 +59,7 @@ class TreeController:
         self.ack = 0  # подтверждать: 0 ничего, 1 последний кусок кадра, 2 каждый
         self.gap = 0.034  # с, пауза между кусками кадра: очередь прокси короткая, лишнее он молча теряет
         self.window = WINDOW
+        self.lost = 0  # запросы без ответа вовремя, с запуска HA
         self.fps_max = FPS_MAX
         self.full = False  # главные лампочки 51-200, см. effects.set_full
         self.live: tuple[float, list, bool] | None = None  # последний кадр для 3D-вида
@@ -200,7 +205,7 @@ class TreeController:
         self._ack.clear()
         t = time.monotonic()
         self._asked = self._lag = None
-        await self._send(bytes([0xEA, 0x81, 0x8A, 0x8B]))
+        await self._send(ASK)
         try:
             await asyncio.wait_for(self._ack.wait(), timeout)
         except TimeoutError:
@@ -208,10 +213,17 @@ class TreeController:
         return time.monotonic() - t
 
     async def _wait_answer(self) -> None:
-        try:
-            await asyncio.wait_for(self._ack.wait(), 3)
-        except TimeoutError:
-            raise ConnectionError("гирлянда перестала отвечать") from None
+        """Прокси выбрасывает ответ, если в этот миг Wi-Fi занят (esphome #22955): переспросить, а не рвать связь."""
+        for k, wait in enumerate(ASK_WAITS, 1):
+            try:
+                await asyncio.wait_for(self._ack.wait(), wait)
+                return
+            except TimeoutError:
+                self.lost += 1
+                _LOGGER.debug("Ёлка: нет ответа на запрос, попытка %d из %d", k, len(ASK_WAITS))
+                if k < len(ASK_WAITS):
+                    await self._send(ASK)
+        raise ConnectionError("гирлянда перестала отвечать")
 
     async def _power(self, on: bool) -> None:
         p = bytes([0x3B, 0x23 if on else 0x24, 0, 0, 0, 0, 0, 0, 0, 0x32, 0, 0])
@@ -390,7 +402,7 @@ class TreeController:
                         fps = max(FPS_MIN, fps * 0.9) if self._lag > 0.35 else min(self.fps_max, fps + 0.1)
                     self._ack.clear()
                     self._lag, self._asked = None, time.monotonic()
-                    await self._send(bytes([0xEA, 0x81, 0x8A, 0x8B]))
+                    await self._send(ASK)
                 now = time.monotonic()
                 self.live = (now, cols, dark)
                 if now - mark > 5:

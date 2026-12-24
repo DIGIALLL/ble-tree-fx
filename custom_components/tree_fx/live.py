@@ -124,4 +124,4 @@ def ws_tune(hass, connection, msg) -> None:
     ctl.ack = msg.get("ack", ctl.ack)
     ctl.window = msg.get("window", ctl.window)
     ctl.fps_max = msg.get("fps_max", ctl.fps_max)
-    connection.send_result(msg["id"], {"ack": ctl.ack, "interval_ms": ctl.interval, "gap_ms": ctl.gap * 1000, "window": ctl.window, "fps_max": ctl.fps_max})
+    connection.send_result(msg["id"], {"ack": ctl.ack, "interval_ms": ctl.interval, "gap_ms": ctl.gap * 1000, "window": ctl.window, "fps_max": ctl.fps_max, "lost": ctl.lost})

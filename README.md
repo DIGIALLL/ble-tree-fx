@@ -4,7 +4,7 @@
 `IOTBT…`, product 170) with its **stock USB controller**: no soldering, no custom firmware on the garland. The repo has a
 phone-camera mapping tool, 30 effects that use each bulb's real position (3 react to PC audio), 7 drawings the garland
 animates by itself, a simulator, a Home Assistant integration with a live 3D card that works through an ESP32-C3 Bluetooth proxy, and [protocol notes](docs/protocol.md). Verified on **one** garland.
-Streaming from a PC ran at 15 fps; streaming through the proxy is still **experimental** and drops out.
+Streaming from a PC ran at 15 fps; through the ESP32-C3 proxy it runs at about 5 fps (4 runs of 10 minutes without a disconnect).
 The rest is in Russian.
 
 ![Имитация эффектов](docs/img/demo.gif)
@@ -19,13 +19,14 @@ The rest is in Russian.
 | Анимация с ПК по Bluetooth | ✅ 15 кадр/с без ошибок |
 | Карта ёлки по видео с телефона | ✅ 126–127 лампочек из 200 найдены, остальные достроены по соседям |
 | 30 эффектов по карте | ✅ проверены в имитации, на живой ёлке пока только часть |
-| Анимация из Home Assistant через прокси ESP32-C3 | ⚠️ 5–12 кадр/с, бывают обрывы |
+| Анимация из Home Assistant через прокси ESP32-C3 | ✅ около 5 кадр/с, 4 прогона по 10 минут без обрывов |
 | 7 рисунков, которые гирлянда анимирует сама, без постоянной связи | ❔ логика проверена на заглушке, на гирлянде ещё нет |
 | Живой 3D-вид в Home Assistant | ✅ |
 | Музыка с ПК | ⚠️ проверена с искусственным ритмом, с настоящим звуком ещё нет |
 
-**Открытая проблема.** Во время теста через прокси на яркости 100 % гирлянда погасла и пропала из эфира.
-Причина не установлена: просадка питания USB или зависание контроллера. Начинай с яркости 30–40 %.
+**Поток через прокси на ESP32-C3.** Чтобы связь не рвалась, понадобились три вещи: сеансы связи каждые 17,5 мс вместо 30,
+ровная отправка с паузой 34 мс (потерянный кусок кадра может подвесить гирлянду до отключения питания) и `post_connect_roaming: false`
+в прошивке прокси. Проверено на яркости 1 %. На 100 % гирлянда однажды погасла, причина не установлена: начинай с 30–40 %.
 
 ## На чём можно повторить
 
