@@ -61,7 +61,7 @@ def ws_view(hass, connection, msg) -> None:
                 key = None
             else:
                 real = False
-                now = (ctl.playing, ctl.effect, ctl.on, ctl.speed, ctl._timer, ctl.crown)
+                now = (ctl.playing, ctl.effect, ctl.on, ctl.speed, ctl._timer, ctl.crown, str(ctl.ctx.pal))
                 if key is None or stamp != now:
                     stamp = now
                     key, gen, dark = ctl.preview()

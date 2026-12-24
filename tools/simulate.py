@@ -2,6 +2,7 @@
 
     python simulate.py out.jpg [эффекты...]      python simulate.py out.gif plasma fire snake
 --crown=auto|gold|echo|full|off: оформление верхушки. --hide: до макушки, лампочки 1-50 убраны.
+--palette=xmas|ice|gold|berry|neon|forest: другие цвета.
 Нужны numpy, scipy, pillow.
 """
 import colorsys
@@ -16,6 +17,7 @@ from scipy.ndimage import gaussian_filter
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "custom_components", "tree_fx"))
 import effects as E  # noqa: E402
+from palette import PALETTES  # noqa: E402
 
 W, H = 150, 250
 SEEN = [m for m in E.MAP if m["z"] > -0.06]
@@ -43,11 +45,13 @@ def label(im, xy, text):
 
 
 HIDE = "--hide" in sys.argv  # как будет, если лампочки 1-50 убрать с ёлки
+PAL = next((PALETTES[q[10:]][1] for q in sys.argv if q.startswith("--palette=")), None)
 CROWN = "full" if HIDE else next((q[8:] for q in sys.argv if q.startswith("--crown=")), "auto")
 sys.argv = [q for q in sys.argv if not q.startswith("--")]
 out, keys = sys.argv[1], sys.argv[2:] or [*E.EFFECTS, *E.DRAWINGS]
 random.seed(4)
 ctx = E.Ctx(12)
+ctx.pal = PAL
 
 
 def make(k):

@@ -14,6 +14,7 @@ from homeassistant.util import dt as dt_util
 
 from . import effects as fx
 from .const import CHAR_NOTIFY, CHAR_WRITE, POWER_MAX, RANDOM
+from .palette import AUTO, OWN, PALETTES
 
 _LOGGER = logging.getLogger(__name__)
 NAMES = {v[0]: k for k, v in (fx.EFFECTS | fx.DRAWINGS).items()}
@@ -61,6 +62,8 @@ class TreeController:
         self.window = WINDOW
         self.lost = 0  # запросы без ответа вовремя, с запуска HA
         self.fps_max = FPS_MAX
+        self.palette = AUTO  # ключ из palette.PALETTES
+        self.own = [(0.0, 100.0), (120.0, 100.0)]  # «Свои цвета»
         self.crown = "auto"  # оформление верхушки, ключ из effects.CROWNS
         self.live: tuple[float, list, bool] | None = None  # последний кадр для 3D-вида
 
@@ -92,6 +95,13 @@ class TreeController:
             self.apply()
         else:
             self.notify()
+
+    @callback
+    def set_palette(self, palette: str) -> None:
+        self.palette = palette
+        own = [(int(h) % 360, int(s)) for h, s in self.own]
+        self.ctx.pal = own if palette == OWN else PALETTES[palette][1]
+        self.refresh()
 
     @callback
     def refresh(self) -> None:
@@ -302,7 +312,7 @@ class TreeController:
     def preview(self):
         """Что показывать в 3D-виде, пока кадры не идут: (ключ, генератор, погасить верх)."""
         ctx = fx.Ctx(8)
-        ctx.speed = self.speed / 100
+        ctx.speed, ctx.pal = self.speed / 100, self.ctx.pal
         k = self.playing or NAMES.get(self.effect or "")
         if not self.on:
             return "off", None, False
@@ -363,7 +373,7 @@ class TreeController:
                     return gid == self._gen_id and self._overlay is None
                 elif self.playing in fx.DRAWINGS:
                     _, _, mode, dens = fx.DRAWINGS[self.playing]
-                    await self._frame(fx.picture(self.playing, self.crown), mode, dens, max(5, min(100, round(self.speed / 3))))
+                    await self._frame(fx.picture(self.playing, self.crown, self.ctx.pal), mode, dens, max(5, min(100, round(self.speed / 3))))
                     await self._sync()
                     self.fps = 0.0
                     if await self._woken(MODES_HOLD):

@@ -181,6 +181,33 @@ async def test_crowns():
     await c.stop()
 
 
+async def test_palettes():
+    fx, pl = ct.fx, sys.modules["tree_fx.palette"]
+    known = {*fx.EFFECTS, *fx.DRAWINGS, "timer"}
+    assert set(pl.HUES) | pl.FIXED | pl.WHITE_TOO <= known, "опечатка в ключах"
+    pals = [v[1] for v in pl.PALETTES.values() if v[1]] + [[(0, 100), (240, 100)]]
+    for key, (_, fn) in fx.EFFECTS.items():
+        for pal in pals:
+            c = fx.Ctx(6)
+            c.pal = pal
+            g = fx.dress(key, fn(c), fx.crown_for(key, "auto"), c)
+            for _ in range(40):
+                assert all(0 <= a < 360 and 0 <= b <= 100 and 0 <= v <= 100 for a, b, v in next(g)), (key, pal)
+    red_blue = pals[-1]
+    assert {q[0] for q in fx.picture("d_candy", "auto", red_blue)} == {0, 240}, "обе полосы леденца перекрашены"
+    assert pl.paint("level", [(125, 100, 50)], red_blue) == [(125, 100, 50)], "у расхода цвет со смыслом"
+    c = make()
+    c.on, c.effect = True, "Леденец"
+    c.apply()
+    await asyncio.sleep(1.8)
+    n = len(frames())
+    c.own[1] = (240.0, 100.0)
+    c.set_palette("own")
+    await asyncio.sleep(1.8)
+    assert len(frames()) == n + 1 and frames()[-1] != frames()[-2], "рисунок отправлен заново в новых цветах"
+    await c.stop()
+
+
 async def test_slow_link_lowers_rate():
     """Подтверждение идёт 200 мс: темп падает сам, кадры не копятся."""
     c = make()

@@ -106,6 +106,37 @@ views:
         columns: 12
         rows: 1
     - type: tile
+      entity: select.elka_tsveta_effektov
+      name: Цвета эффектов
+      features:
+      - type: select-options
+      features_position: inline
+      grid_options:
+        columns: 12
+        rows: 1
+    - type: custom:mushroom-light-card
+      entity: light.elka_tsvet_1
+      name: Свой цвет 1
+      icon: mdi:palette
+      show_brightness_control: false
+      show_color_control: true
+      use_light_color: true
+      collapsible_controls: false
+      grid_options:
+        columns: 6
+        rows: 2
+    - type: custom:mushroom-light-card
+      entity: light.elka_tsvet_2
+      name: Свой цвет 2
+      icon: mdi:palette
+      show_brightness_control: false
+      show_color_control: true
+      use_light_color: true
+      collapsible_controls: false
+      grid_options:
+        columns: 6
+        rows: 2
+    - type: tile
       entity: number.elka_skorost
       name: Скорость
       features:

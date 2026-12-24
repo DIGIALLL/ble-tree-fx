@@ -11,6 +11,11 @@ import os
 import random
 import time
 
+try:
+    from .palette import FIXED, paint
+except ImportError:  # tools/simulate.py берёт файл без пакета
+    from palette import FIXED, paint
+
 pi, tau, sin, cos = math.pi, math.tau, math.sin, math.cos
 with open(os.path.join(os.path.dirname(__file__), "treemap.json"), encoding="utf-8") as _f:
     MAP = json.load(_f)
@@ -63,6 +68,7 @@ class Ctx:
     def __init__(self, fps: float = 12.0) -> None:
         self.fps = fps
         self.speed = 1.0
+        self.pal: list | None = None  # цвета вместо задуманных, см. palette.py
         self.bands: list[float] = [0.0] * 8  # громкость по частотам, 0..1
         self.beat = 0  # счётчик ударов
         self.heard = -99.0  # когда пришёл последний звук
@@ -285,7 +291,7 @@ def contagion(c):
     near = [sorted((j for j in N if j != i), key=lambda j: dist(i, X[j], Y[j], Z[j]))[:6] for i in N]
     cur, hue = [240] * 150, 240
     while True:
-        hue = (hue + random.randrange(70, 200)) % 360
+        hue = (hue + (180 if c.pal and len(c.pal) == 2 else random.randrange(120, 200))) % 360
         s = random.randrange(150)
         inf, new = {s}, {s: 1.0}
         while len(inf) < 150:
@@ -815,7 +821,7 @@ def preview_drawing(key):
 
     def gen(c):
         _, fn, mode, dens = DRAWINGS[key]
-        base, t = fn(), 0.0
+        base, t = paint(key, fn(), c.pal), 0.0
         ph = [random.random() * tau for _ in N]
         while True:
             t += c.dt
@@ -914,7 +920,9 @@ def dress(key: str, gen, style: str, c):
             set_geometry("low")
         if kind == "full":
             o = o[100:] + o[:100]
-        elif style in ("gold", "echo"):
+        o = paint(key, o, c.pal)
+        if style in ("gold", "echo"):
+            gh, gs = c.pal[-1] if c.pal and key not in FIXED else (42, 85)
             t += c.dt
             mid = o[50:]
             s = sum(q[2] for q in mid) / 100
@@ -923,9 +931,9 @@ def dress(key: str, gen, style: str, c):
             if key in STEADY:
                 e = 0.0
             if style == "gold" and key in STEADY:
-                pair = [col(42, 0.85, 0.2 + 0.04 * sin(t + p)) for p in ph]
+                pair = [col(gh, gs / 100, 0.2 + 0.04 * sin(t + p)) for p in ph]
             elif style == "gold":
-                pair = [col(42, 0.85 - 0.6 * e, 0.3 + 0.22 * sin(t * 3 + p) + 0.6 * e) for p in ph]
+                pair = [col(gh, gs / 100 * (1 - 0.7 * e), 0.3 + 0.22 * sin(t * 3 + p) + 0.6 * e) for p in ph]
             else:
                 w = [0.0] * 12  # каких цветов в сюжете больше; менять, только когда новый заметно сильнее
                 for a, b, v in mid:
@@ -940,9 +948,11 @@ def dress(key: str, gen, style: str, c):
         yield o
 
 
-def picture(key: str, style: str) -> list:
+def picture(key: str, style: str, pal: list | None = None) -> list:
     """Рисунок, который дальше крутит сама гирлянда."""
-    return next(dress(key, iter([DRAWINGS[key][1]()]), style, Ctx())) if style == "full" else DRAWINGS[key][1]()
+    c = Ctx()
+    c.pal = pal
+    return next(dress(key, iter([DRAWINGS[key][1]()]), "full" if style == "full" else "repeat", c))
 
 
 # ключ: (название, функция)
