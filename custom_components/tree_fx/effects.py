@@ -1,7 +1,7 @@
 """Эффекты для ёлки: 150 независимых лампочек, 151-200 повторяют 1-50.
 
 Эффект = генератор, каждый next() отдаёт 150 цветов (hue 0-359, sat 0-100, val 0-100).
-c.dt - шаг времени с учётом скорости. dark_top: верхние 50 погашены (один сегмент).
+c.dt - шаг времени с учётом скорости. Верхушкой занимается dress().
 """
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ with open(os.path.join(os.path.dirname(__file__), "treemap.json"), encoding="utf
     MAP = json.load(_f)
 OFF = (0, 0, 0)
 N = range(150)
+VIS = N  # ячейки, где виден сюжет: в раскладке mid первые 50 заняты украшением
 FULL = False
 X: list[float] = []
 Y: list[float] = []
@@ -24,34 +25,36 @@ A: list[float] = []
 TOP = 0.67
 
 
-def set_full(full: bool) -> None:
-    """Какие 150 лампочек главные.
+def set_geometry(kind: str) -> None:
+    """На какие лампочки ложится эффект.
 
-    False: 1-150, верх повторяет низ или погашен.
-    True: 51-200 до самой макушки, а лампочки 1-50 (у вилки) повторяют верх.
+    low: 1-150, верх повторяет низ или погашен.
+    full: 51-200 до самой макушки, а лампочки 1-50 (у вилки) повторяют верх.
+    mid: сюжет сжат в лампочки 51-150, ячейки 0-49 достаются паре «верх + низ».
     """
-    global FULL, X, Y, Z, A, TOP
-    FULL = full
-    pts = MAP[50:200] if full else MAP[:150]
-    low = min(m["h"] for m in pts) if full else 0.0
-    k = 1 / (1 - low)  # конус подобен сам себе: растягиваем его на 0..1
-    X, Z = [m["x"] * k for m in pts], [m["z"] * k for m in pts]
-    Y, A = [(m["h"] - low) * k for m in pts], [m["ang"] for m in pts]
-    TOP = 1.0 if full else 0.67
+    global FULL, VIS, X, Y, Z, A, TOP
+    FULL = kind == "full"
+    VIS = range(50, 150) if kind == "mid" else N
+    TOP = 1.0 if FULL else 0.67
+    X, Y, Z, A = GEOM[kind]
 
 
-def slots(cols: list) -> list:
-    """Порядок эффекта -> порядок в кадре гирлянды."""
-    return cols[100:] + cols[:100] if FULL else cols
+def _geometry(kind: str) -> tuple:
+    pts = MAP[50:200] if kind == "full" else MAP[:150]
+    if kind == "mid":
+        lo, hi = min(m["h"] for m in pts[50:]), max(m["h"] for m in pts[50:])
+        ys = [(m["h"] - lo) / (hi - lo) * 0.67 for m in pts]
+        ks = [rad(max(0.0, y)) / rad(m["h"]) for y, m in zip(ys, pts)]
+    else:
+        lo = min(m["h"] for m in pts) if kind == "full" else 0.0
+        ks = [1 / (1 - lo)] * 150  # конус подобен сам себе: растягиваем его на 0..1
+        ys = [(m["h"] - lo) * ks[0] for m in pts]
+    return [m["x"] * k for m, k in zip(pts, ks)], ys, [m["z"] * k for m, k in zip(pts, ks)], [m["ang"] for m in pts]
 
 
 def physical(cols: list, dark: bool) -> list:
-    """Что увидит глаз: 200 лампочек по проводу."""
-    s = slots(cols)
-    return s + ([OFF] * 50 if dark and not FULL else s[:50])
-
-
-set_full(False)
+    """Что увидит глаз: 200 лампочек по проводу из 150 ячеек кадра."""
+    return cols + ([OFF] * 50 if dark else cols[:50])
 
 
 class Ctx:
@@ -88,6 +91,10 @@ def col(h: float, s: float, v: float) -> tuple[int, int, int]:
     return int(h) % 360, int(100 * clip(s)), int(100 * clip(v))
 
 
+GEOM = {k: _geometry(k) for k in ("low", "full", "mid")}
+set_geometry("low")
+
+
 def adiff(a: float, b: float) -> float:
     return (a - b + pi) % tau - pi
 
@@ -97,26 +104,22 @@ def dist(i: int, x: float, y: float, z: float) -> float:
 
 
 def ball(c):
-    x, h, vx, vh, hue, fl, tr = -0.05, 0.6, 0.17, 0.0, 0, 0.0, []
+    x, h, vx, vh, n, tr = -0.05, 0.6, 0.17, 0.0, 0, []
     while True:
         for _ in range(4):
             d = c.dt / 4
             vh -= 0.75 * d
             x += vx * d
             h += vh * d
-            hit = False
             if h < 0.09:
-                h, vh, hit = 0.09, 0.86, True
+                h, vh, n = 0.09, 0.86, n + 1
             w = max(0.02, rad(h) - 0.045)
             if abs(x) > w:
                 x = math.copysign(w, x)
                 vx = -math.copysign(0.17, x)
-                hit = True
             if h > min(TOP, 0.8) - 0.04:
-                h, vh, hit = min(TOP, 0.8) - 0.04, -abs(vh) * 0.5, True
-            if hit:
-                hue, fl = (hue + 67) % 360, 1.0
-        fl *= 0.8
+                h, vh = min(TOP, 0.8) - 0.04, -abs(vh) * 0.5
+        hue = (0, 45, 120, 310)[n % 4]  # без синего: это цвет фона
         tr = (tr + [(x, h)])[-5:]
         o = []
         for i in N:
@@ -124,7 +127,7 @@ def ball(c):
             if Z[i] > -0.03:
                 for a, (u, v) in enumerate(reversed(tr)):
                     b = max(b, clip(1.5 - math.hypot(X[i] - u, Y[i] - v) / 0.062) * (1 if a == 0 else 0.3 * 0.7**a))
-            o.append(col(hue, 1, b) if b > 0.06 else col(225, 1, 0.03 + 0.22 * fl))
+            o.append(col(hue, 1, b) if b > 0.06 else (225, 100, 3))
         yield o
 
 
@@ -149,16 +152,16 @@ def salute(c):
         while t < 0.85:
             t += c.dt
             y = hc * min(1, t / 0.8) ** 0.8
-            yield [col(40, 0.4, 1.4 - dist(i, cx, y, cz) / 0.06) for i in N]
+            yield [col(40, 0.4, 1.5 - dist(i, cx, y, cz) / 0.08) for i in N]
         t = 0.0
         while t < 2.3:
             t += c.dt
-            r, f, o = 0.42 * (1 - math.exp(-t * 2.6)), clip(1 - t * 4), []
+            r, f, o = 0.42 * (1 - math.exp(-t * 2.0)), clip(1 - t * 3), []
             for i in N:
                 d = dist(i, cx, hc - 0.05 * t * t, cz)
-                k = clip(1 - abs(d - r) / 0.075) * math.exp(-t * 1.1)
+                k = clip(1.3 - abs(d - r) / 0.1) * math.exp(-t * 0.7)
                 if d < r:
-                    k = max(k, 0.35 * math.exp(-t * 1.6) * random.random())
+                    k = max(k, 0.6 * math.exp(-t * 0.9) * random.random())
                 o.append(col(hue, 1 - f, max(k, f if d < 0.2 else 0)))
             yield o
 
@@ -194,13 +197,14 @@ def storm(c):
         if random.random() < 9 * c.dt:
             drops.append([random.random() * tau, 1.0])
         for d in drops:
-            d[1] -= 0.75 * c.dt
+            y1 = d[1]
+            d[1] -= 0.6 * c.dt
             for i in N:
-                if abs(Y[i] - d[1]) < 0.05 and abs(adiff(A[i], d[0])) < 0.45:
+                if d[1] - 0.03 < Y[i] < y1 + 0.03 and abs(adiff(A[i], d[0])) < 0.45:
                     v[i] = 1.0
         drops = [d for d in drops if d[1] > 0]
         if t > nxt:
-            nxt, fl, a, bolt = t + random.uniform(2.5, 6), 1.0, random.uniform(0.9, 2.2), []
+            nxt, fl, a, bolt = t + random.uniform(5, 11), 1.0, random.uniform(0.9, 2.2), []
             y = 1.0
             while y > 0:
                 bolt.append((a, y))
@@ -212,7 +216,7 @@ def storm(c):
             if b:
                 o.append((210, 5, 100))
             else:
-                o.append(col(218, 0.9 - 0.6 * fl, max(0.05 + 0.4 * fl * (random.random() > 0.3), 0.75 * v[i])))
+                o.append(col(218, 0.9 - 0.6 * fl, max(0.05 + 0.3 * fl, 0.75 * v[i])))
         fl *= math.exp(-4.5 * c.dt)
         yield o
 
@@ -320,12 +324,11 @@ def santa(c):
 
 
 def collider(c):
-    a, b, t = 0.0, 149.0, 0.0
     v, hh = [0.0] * 150, [0] * 150
     while True:
-        a, b, sp = 0.0, 149.0, 18.0
+        a, b, sp = float(VIS[0]), 149.0, 12.0
         while a < b:
-            sp += 26 * c.dt
+            sp += 16 * c.dt
             a += sp * c.dt
             b -= sp * c.dt
             k = math.exp(-3.5 * c.dt)
@@ -336,20 +339,20 @@ def collider(c):
                 if 0 <= i - b < sp * c.dt + 1.5:
                     v[i], hh[i] = 1.0, 325
             yield [col(hh[i], 1 - 0.7 * v[i] ** 4, v[i]) for i in N]
-        m, t = int(clip(a / 149) * 149), 0.0
+        m, t = min(149, int(a)), 0.0
         while t < 2:
             t += c.dt
             o = []
             for i in N:
                 d = dist(i, X[m], Y[m], Z[m])
                 k = clip(1 - abs(d - t * 0.5) / 0.08) * clip(1.6 - t * 0.8)
-                o.append(col(d * 700 + 40, clip(t * 3), max(k, clip(1 - t * 3))))
+                o.append(col(d * 300 + 40, clip(t * 3), max(k, clip(1 - t * 2) * clip(1.4 - d * 3))))
             yield o
         v = [0.0] * 150
 
 
 def fireflies(c):
-    f = [[random.random() * tau, random.uniform(0.05, 0.95), random.uniform(-0.5, 0.5), random.random() * tau, random.uniform(0.7, 1.6)] for _ in range(11)]
+    f = [[random.random() * tau, random.uniform(0.05, 0.95), random.uniform(-0.5, 0.5), random.random() * tau, random.uniform(0.7, 1.6)] for _ in range(16)]
     t = 0.0
     while True:
         t += c.dt
@@ -362,7 +365,7 @@ def fireflies(c):
             b = 0.0
             for a, y, _, ph, w in f:
                 r = rad(y)
-                b = max(b, clip(1.35 - dist(i, r * cos(a), y, r * sin(a)) / 0.055) * (0.5 + 0.5 * sin(t * w * 2 + ph)) ** 1.5)
+                b = max(b, clip(1.5 - dist(i, r * cos(a), y, r * sin(a)) / 0.075) * (0.5 + 0.5 * sin(t * w * 2 + ph)) ** 1.5)
             o.append(col(62 - 12 * b, 0.95, b) if b > 0.08 else col(130, 1, 0.04))
         yield o
 
@@ -380,9 +383,9 @@ def lighthouse(c):
 
 
 def snake(c):
-    near = [sorted((j for j in N if j != i), key=lambda j: dist(i, X[j], Y[j], Z[j]))[:7] for i in N]
+    near = [sorted((j for j in VIS if j != i), key=lambda j: dist(i, X[j], Y[j], Z[j]))[:7] if i in VIS else [] for i in N]
     while True:
-        body, L, food, acc, hue = [random.randrange(150)], 5, random.randrange(150), 0.0, 100
+        body, L, food, acc, hue = [random.choice(VIS)], 5, random.choice(VIS), 0.0, 100
         while L < 32:
             acc += c.dt * 9
             while acc >= 1:
@@ -393,28 +396,30 @@ def snake(c):
                 if h == food:
                     L += 3
                     hue += 25
-                    food = random.choice([j for j in N if j not in body])
+                    food = random.choice([j for j in VIS if j not in body])
             o = [col(230, 1, 0.04) for _ in N]
             o[food] = (0, 100, 100)
             for k, i in enumerate(reversed(body[-L:])):
                 o[i] = (60, 20, 100) if k == 0 else col(hue + k * 3, 1, 1 - 0.75 * k / L)
             yield o
-        for k in range(int(c.fps * 1.5)):
-            yield [col(hue + 240 * Y[i], 1, 1 if (k // 3) % 2 else 0.1) for i in N]
+        t = 0.0
+        while t < 2:  # победа: радужная волна снизу вверх
+            t += c.dt
+            yield [col(hue + 240 * Y[i], 1, max(0.05, 1 - abs(Y[i] - t * 0.6 + 0.15) / 0.3)) for i in N]
 
 
 def heartbeat(c):
     t = 0.0
     while True:
-        t = (t + c.dt) % 1.25
+        t = (t + c.dt) % 2.0
         o = []
         for i in N:
             d = dist(i, 0, 0.38, 0)
             v = 0.10
-            for t0, amp in ((0.0, 1.0), (0.28, 0.75)):
+            for t0, amp in ((0.0, 1.0), (0.5, 0.75)):
                 q = t - t0 - d * 0.55
                 if q > 0:
-                    v = max(v, amp * math.exp(-q * 5.5))
+                    v = max(v, amp * min(1, q / 0.25) * math.exp(-q * 2.6))
             o.append(col(352, 1 - 0.35 * clip(v * 3 - 2.2), v))
         yield o
 
@@ -435,7 +440,7 @@ def fire(c):
             n = 0.5 + 0.2 * sin(a * 2 + t * 2.1) + 0.17 * sin(a * 3 - t * 3.3 + y * 9) + 0.13 * sin(a * 5 + t * 6 - y * 16)
             k = clip(0.35 + n * 0.95 - y * 1.55 + random.uniform(-0.07, 0.07))
             v = k
-            if any(abs(y - s) < 0.035 and abs(adiff(a, b)) < 0.35 for b, s in sp):
+            if any(abs(y - s) < 0.045 and abs(adiff(a, b)) < 0.35 for b, s in sp):
                 o.append((38, 70, 100))
             else:
                 o.append(col(48 * k * k, 1 - 0.25 * clip(k * 4 - 3), v ** 1.3))
@@ -528,14 +533,14 @@ def ripple(c):
         if t > nxt:
             i = random.randrange(150)
             w.append((X[i], Y[i], Z[i], t, random.randrange(360)))
-            nxt = t + random.uniform(0.7, 1.5)
-        w = [q for q in w if t - q[3] < 2.6]
+            nxt = t + random.uniform(1.1, 2.0)
+        w = [q for q in w if t - q[3] < 3.4]
         o = []
         for i in N:
             v, h = 0.05, 230
             for x, y, z, s, hue in w:
                 e = t - s
-                k = clip(1 - abs(dist(i, x, y, z) - e * 0.36) / 0.065) * (1 - e / 2.6)
+                k = clip(1 - abs(dist(i, x, y, z) - e * 0.27) / 0.095) * (1 - e / 3.4)
                 if k > v:
                     v, h = k, hue
             o.append(col(h, 1, v))
@@ -543,7 +548,7 @@ def ripple(c):
 
 
 def hourglass(c):
-    mid, order = TOP / 2, sorted(N, key=lambda i: Y[i])
+    mid, order = TOP / 2, sorted(VIS, key=lambda i: Y[i])
     low = [i for i in order if Y[i] < mid - 0.02]
     high = [i for i in order if Y[i] > mid + 0.02]
     while True:
@@ -565,7 +570,7 @@ def hourglass(c):
         t = 0.0
         while t < 1.2:
             t += c.dt
-            yield [col(40 + 300 * t, 0.9, 0.5 + 0.5 * sin(t * 16)) for _ in N]
+            yield [col(40, 0.85, 0.2 + 0.7 * max(0, 1 - abs(Y[i] / TOP - t) / 0.35)) for i in N]  # переворот: волна вверх
 
 
 def countdown(c, left=None):
@@ -579,7 +584,7 @@ def countdown(c, left=None):
             o = []
             for i in N:
                 if Y[i] <= lv:
-                    o.append(col(45 if s > 10 else 0, 0.9, 0.45 + 0.55 * beat))
+                    o.append(col(190, 1, 0.55 + 0.15 * beat) if s > 10 else col(0, 1, 0.45 + 0.55 * beat))
                 else:
                     o.append(col(225, 1, 0.05 + (0.35 * beat**4 if s <= 10 else 0)))
             yield o
@@ -592,7 +597,6 @@ def countdown(c, left=None):
 
 def balls(c):
     b = [[0.0, 0.15, 0.10, 0.2, 0], [0.05, 0.35, -0.13, 0.1, 120], [-0.05, 0.55, 0.12, -0.2, 225]]
-    fl = 0.0
     while True:
         for _ in range(3):
             d = c.dt / 3
@@ -619,8 +623,6 @@ def balls(c):
                             p[3] -= k * uy
                             q[2] += k * ux
                             q[3] += k * uy
-                            p[4], q[4], fl = q[4], p[4], 1.0
-        fl *= math.exp(-5 * c.dt)
         o = []
         for i in N:
             v, h = 0.0, 0
@@ -629,7 +631,7 @@ def balls(c):
                     k = clip(1.5 - math.hypot(X[i] - q[0], Y[i] - q[1]) / 0.06)
                     if k > v:
                         v, h = k, q[4]
-            o.append(col(h, 1, v) if v > 0.08 else col(265, 0.8, 0.03 + 0.2 * fl))
+            o.append(col(h, 1, v) if v > 0.08 else (265, 80, 3))
         yield o
 
 
@@ -667,11 +669,12 @@ def rocket(c):
 
 def level(c, value=None):
     """Столб 0..1: зелёный -> красный. value() читает датчик."""
-    t, cur = 0.0, 0.1
+    t, ph, cur = 0.0, 0.0, 0.1
     while True:
         t += c.dt
         goal = clip(value()) if value else 0.5 + 0.45 * sin(t * 0.5)
         cur += (goal - cur) * min(1, 1.6 * c.dt)
+        ph += (0.5 + 2 * cur) * c.dt
         lv = 0.05 + cur * (TOP - 0.05)
         o = []
         for i in N:
@@ -679,7 +682,7 @@ def level(c, value=None):
             if d < 0:
                 o.append(col(225, 1, 0.04))
             else:
-                w = clip(1 - abs((Y[i] * 3 - t * (0.5 + 2 * cur)) % 1 - 0.5) * 4)
+                w = clip(1 - abs((Y[i] * 3 - ph) % 1 - 0.5) * 4)
                 o.append(col(125 * (1 - clip(Y[i] / TOP * 1.05)), 1, 0.45 + 0.55 * w))
         yield o
 
@@ -713,10 +716,10 @@ def music_level(c):
     while True:
         b = c.sound()
         v = clip(max(b[0], b[1]) * 0.8 + sum(b) / 40)
-        lv = max(v, lv - 1.6 * c.dt)
+        lv = max(v, lv - 1.0 * c.dt)
         peak = max(lv, peak - 0.35 * c.dt)
         if beat != c.beat:
-            beat, hue = c.beat, (hue + 47) % 360
+            beat, hue = c.beat, (hue + 14) % 360
         o = []
         for i in N:
             y = Y[i] / TOP
@@ -725,7 +728,7 @@ def music_level(c):
             elif y < lv:
                 o.append(col(hue + 70 * y, 1, 0.45 + 0.55 * y / max(lv, 0.05)))
             else:
-                o.append(col(hue + 180, 1, 0.03))
+                o.append((230, 100, 3))
         yield o
 
 
@@ -734,7 +737,7 @@ def music_bands(c):
     cur = [0.0] * 8
     while True:
         b = c.sound()
-        cur = [max(v, q - 1.8 * c.dt) for v, q in zip(b, cur)]
+        cur = [max(v, q - 1.1 * c.dt) for v, q in zip(b, cur)]
         o = []
         for i in N:
             k = int(abs(adiff(A[i], pi / 2)) / pi * 7.99)  # симметрично влево и вправо
@@ -752,15 +755,15 @@ def music_pulse(c):
             beat, hue = c.beat, (hue + 67) % 360
             rings.append([0.0, hue])
         for q in rings:
-            q[0] += 0.75 * c.dt
-        rings = [q for q in rings if q[0] < 0.75][-4:]
-        base = 0.05 + 0.3 * sum(b[2:]) / 6
+            q[0] += 0.5 * c.dt
+        rings = [q for q in rings if q[0] < 0.75][-2:]
+        base = 0.05 + 0.1 * sum(b[2:]) / 6
         o = []
         for i in N:
             d = dist(i, 0, 0.33, 0)
-            v, h = base, hue + 200
+            v, h = base, 230  # фон одного цвета, иначе колец не видно
             for r, hh in rings:
-                k = clip(1 - abs(d - r) / 0.09) * (1 - r)
+                k = clip(1.1 - abs(d - r) / 0.09) * (1 - r)
                 if k > v:
                     v, h = k, hh
             o.append(col(h, 1, v))
@@ -831,36 +834,150 @@ def preview_drawing(key):
     return gen
 
 
-# ключ: (название, функция, погасить верх)
+def train(c):
+    """Поезда едут по проводу. 200 = 150 + те же 50, поэтому кольцо в 150 замыкается без шва."""
+    t = 0.0
+    while True:
+        t += c.dt
+        o = [(230, 100, 7)] * 150
+        for k, hue in enumerate((0, 45, 120)):
+            for j in range(14):
+                o[int(t * 22 + k * 50 - j) % 150] = col(hue, 0.25 if j == 0 else 1, 1 - 0.065 * j)
+        yield o
+
+
+def meeting(c):
+    """Верх и низ вспыхивают, огни сходятся к середине и взрываются."""
+    t, n = 0.0, 0
+    u = [Y[i] / 0.67 for i in N]
+    while True:
+        t += c.dt
+        if t > 4.4:
+            t, n = 0.0, n + 1
+        hue, o = (330, 190, 120, 280)[n % 4], []
+        for i in N:
+            if i < 50:
+                o.append(col(42, 0.7, 0.12 + 0.88 * math.exp(-abs(t - 0.5) * 2.2)))
+                continue
+            d, v = abs(u[i] - 0.5) * 2, 0.0
+            if 0.6 < t < 2.4:
+                v = 1 - abs(d - 1 + (t - 0.6) / 1.8) / 0.25
+            elif t >= 2.4:
+                v = (1 - abs(d - (t - 2.4) * 1.1) / 0.4) * math.exp((2.4 - t) * 0.5)
+            o.append(col(42 if t < 2.4 else hue, 0.7 if t < 2.4 else 0.95, max(0.05, v)))
+        yield o
+
+
+def swing(c):
+    """Свет перетекает из середины в верх с низом и обратно."""
+    t = 0.0
+    while True:
+        t += c.dt
+        a = 0.5 + 0.5 * sin(t * 1.3)
+        yield [col(5 if i < 50 else 150, 1, 0.08 + 0.9 * (1 - a if i < 50 else a) * (0.8 + 0.2 * sin(t * 4 + i))) for i in N]
+
+
+# --- верхушка: лампочки 151-200 всегда повторяют 1-50, поэтому верх и низ оформляются парой
+CROWNS = {"auto": "Авто", "gold": "Золото", "echo": "Эхо", "full": "До макушки", "off": "Погашена"}
+# «Авто»: чего здесь нет, идёт на всю ёлку с повтором низа
+AUTO = {
+    "fire": "gold", "ball": "gold", "balls": "gold", "storm": "gold", "rocket": "gold", "hourglass": "gold", "countdown": "gold",
+    "snake": "echo", "water": "echo", "salute": "echo", "collider": "echo", "level": "echo", "music_level": "echo", "music_bands": "echo",
+    "timer": "off",
+}  # fmt: skip
+PAIRED = {"train", "meeting", "swing"}  # сами построены на повторе
+# украшение не вспыхивает: следим за мячом, песком, столбом
+STEADY = {"ball", "balls", "hourglass", "level", "music_level", "music_bands"}
+CALM = {"salute", "rocket"}  # эхо только на вспышках, чтобы не забивать сюжет
+
+
+def crown_for(key: str, choice: str) -> str:
+    """-> gold | echo | full | off | repeat."""
+    if key in PAIRED:
+        return "off" if choice == "off" else "repeat"
+    return AUTO.get(key, "repeat") if choice == "auto" else choice
+
+
+def dress(key: str, gen, style: str, c):
+    """Кадры эффекта с оформленной верхушкой, сразу в порядке ячеек гирлянды."""
+    kind = "full" if style == "full" else "mid" if style in ("gold", "echo") or key == "meeting" else "low"
+    ph = [random.random() * tau for _ in range(50)]
+    t = e = 0.0
+    avg, hue = None, 42
+    while True:
+        set_geometry(kind)
+        try:
+            o = list(next(gen))
+        except StopIteration:
+            return
+        finally:
+            set_geometry("low")
+        if kind == "full":
+            o = o[100:] + o[:100]
+        elif style in ("gold", "echo"):
+            t += c.dt
+            mid = o[50:]
+            s = sum(q[2] for q in mid) / 100
+            avg = s if avg is None else avg * 0.85 + s * 0.15
+            e = max(e * 0.6, clip((s - avg - 4) / 18))  # скачок яркости = событие
+            if key in STEADY:
+                e = 0.0
+            if style == "gold" and key in STEADY:
+                pair = [col(42, 0.85, 0.2 + 0.04 * sin(t + p)) for p in ph]
+            elif style == "gold":
+                pair = [col(42, 0.85 - 0.6 * e, 0.3 + 0.22 * sin(t * 3 + p) + 0.6 * e) for p in ph]
+            else:
+                w = [0.0] * 12  # каких цветов в сюжете больше; менять, только когда новый заметно сильнее
+                for a, b, v in mid:
+                    if v > 8:
+                        w[int(a / 30 + 0.5) % 12] += b * v
+                k = max(range(12), key=lambda n: w[n])
+                if w[k] > 1.6 * w[int(hue / 30 + 0.5) % 12] and w[k] > 3000:
+                    hue = k * 30
+                w = 0.06 if key in CALM else 0.5
+                pair = [col(hue, 1, 0.05 + w * max(0.0, sin(t * 3 - i / 8)) + 0.6 * e) for i in range(50)]
+            o = pair + mid
+        yield o
+
+
+def picture(key: str, style: str) -> list:
+    """Рисунок, который дальше крутит сама гирлянда."""
+    return next(dress(key, iter([DRAWINGS[key][1]()]), style, Ctx())) if style == "full" else DRAWINGS[key][1]()
+
+
+# ключ: (название, функция)
 EFFECTS = {
-    "ball": ("Мячик", ball, True),
-    "balls": ("Три мячика", balls, True),
-    "rocket": ("Ракета", rocket, True),
-    "water": ("Вода", water, True),
-    "salute": ("Салют", salute, True),
-    "lava": ("Лавовая лампа", lava, False),
-    "storm": ("Гроза", storm, False),
-    "day": ("Сутки", day, False),
-    "candy": ("Карамель", candy, False),
-    "plasma": ("Плазма", plasma, False),
-    "plane": ("Два мира", plane, False),
-    "contagion": ("Заражение", contagion, False),
-    "santa": ("Костюм Санты", santa, False),
-    "collider": ("Коллайдер", collider, True),
-    "fireflies": ("Светлячки", fireflies, False),
-    "lighthouse": ("Маяк", lighthouse, False),
-    "snake": ("Змейка", snake, True),
-    "heartbeat": ("Сердцебиение", heartbeat, False),
-    "fire": ("Огонь", fire, True),
-    "snowfall": ("Снегопад", snowfall, False),
-    "aurora": ("Северное сияние", aurora, False),
-    "spheres": ("Три планеты", spheres, False),
-    "matrix": ("Матрица", matrix, False),
-    "ripple": ("Круги на воде", ripple, False),
-    "hourglass": ("Песочные часы", hourglass, True),
-    "level": ("Расход электричества", level, True),
-    "music_level": ("Музыка: столб", music_level, True),
-    "music_bands": ("Музыка: эквалайзер", music_bands, True),
-    "music_pulse": ("Музыка: волны", music_pulse, False),
-    "countdown": ("Новогодний отсчёт", countdown, True),
+    "ball": ("Мячик", ball),
+    "balls": ("Три мячика", balls),
+    "rocket": ("Ракета", rocket),
+    "water": ("Вода", water),
+    "salute": ("Салют", salute),
+    "lava": ("Лавовая лампа", lava),
+    "storm": ("Гроза", storm),
+    "day": ("Сутки", day),
+    "candy": ("Карамель", candy),
+    "plasma": ("Плазма", plasma),
+    "plane": ("Два мира", plane),
+    "contagion": ("Заражение", contagion),
+    "santa": ("Костюм Санты", santa),
+    "collider": ("Коллайдер", collider),
+    "fireflies": ("Светлячки", fireflies),
+    "lighthouse": ("Маяк", lighthouse),
+    "snake": ("Змейка", snake),
+    "heartbeat": ("Сердцебиение", heartbeat),
+    "fire": ("Огонь", fire),
+    "snowfall": ("Снегопад", snowfall),
+    "aurora": ("Северное сияние", aurora),
+    "spheres": ("Три планеты", spheres),
+    "matrix": ("Матрица", matrix),
+    "ripple": ("Круги на воде", ripple),
+    "hourglass": ("Песочные часы", hourglass),
+    "level": ("Расход электричества", level),
+    "music_level": ("Музыка: столб", music_level),
+    "music_bands": ("Музыка: эквалайзер", music_bands),
+    "music_pulse": ("Музыка: волны", music_pulse),
+    "countdown": ("Новогодний отсчёт", countdown),
+    "train": ("Поезд", train),
+    "meeting": ("Встреча", meeting),
+    "swing": ("Качели", swing),
 }

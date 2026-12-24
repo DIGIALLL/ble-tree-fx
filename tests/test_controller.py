@@ -158,18 +158,26 @@ async def test_window_limits_queue():
     await c.stop()
 
 
-async def test_full_order():
+async def test_crowns():
+    fx = ct.fx
+    ident = lambda: iter([[(i, 100, 100) for i in range(150)]])
+    s = next(fx.dress("fire", ident(), "full", fx.Ctx()))
+    assert s[50][0] == 0 and s[149][0] == 99 and s[0][0] == 100, "лампочка 51 первая, 151 = ячейка 0"
+    s = next(fx.dress("fire", ident(), "gold", fx.Ctx()))
+    assert [q[0] for q in s[50:]] == list(range(50, 150)) and {q[0] for q in s[:50]} == {42}, "сюжет в середине"
+    for key, (_, fn) in fx.EFFECTS.items():
+        for choice in fx.CROWNS:
+            c = fx.Ctx(6)
+            g = fx.dress(key, fn(c), fx.crown_for(key, choice), c)
+            for _ in range(60):
+                o = next(g)
+                assert len(o) == 150 and all(0 <= a < 360 and 0 <= b <= 100 and 0 <= v <= 100 for a, b, v in o), (key, choice)
     c = make()
-    ct.fx.set_full(True)
-    c.full, c.on, c.effect = True, True, "Огонь"
-    cols = [(i, 100, 100) for i in range(150)]
-    s = ct.fx.slots(cols)
-    assert s[50] == cols[0] and s[149] == cols[99] and s[0] == cols[100], "лампочка 51 первая, 151 = ячейка 0"
-    lamps = ct.fx.physical(cols, True)
-    assert lamps[50:] == cols and lamps[:50] == cols[100:], "лампочки 51-200 независимы"
-    c.apply()
-    await asyncio.sleep(1.8)
-    assert [p for p in Fake.log if p[:2] == b"\xe0\x14"][-1][6] == 2, "два сегмента"
+    for choice, segs in (("off", 1), ("gold", 2)):
+        c.on, c.effect = True, "Огонь"
+        c.set_crown(choice)
+        await asyncio.sleep(1.8)
+        assert [p for p in Fake.log if p[:2] == b"\xe0\x14"][-1][6] == segs, choice
     await c.stop()
 
 

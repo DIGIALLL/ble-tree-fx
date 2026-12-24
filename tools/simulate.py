@@ -1,7 +1,7 @@
 """Показать эффекты на карте без гирлянды: лист кадров .jpg или анимация .gif.
 
     python simulate.py out.jpg [эффекты...]      python simulate.py out.gif plasma fire snake
---full: эффекты до макушки, низ повторяет верх. --hide: то же, но лампочки 1-50 убраны.
+--crown=auto|gold|echo|full|off: оформление верхушки. --hide: до макушки, лампочки 1-50 убраны.
 Нужны numpy, scipy, pillow.
 """
 import colorsys
@@ -43,8 +43,7 @@ def label(im, xy, text):
 
 
 HIDE = "--hide" in sys.argv  # как будет, если лампочки 1-50 убрать с ёлки
-if "--full" in sys.argv or HIDE:
-    E.set_full(True)
+CROWN = "full" if HIDE else next((q[8:] for q in sys.argv if q.startswith("--crown=")), "auto")
 sys.argv = [q for q in sys.argv if not q.startswith("--")]
 out, keys = sys.argv[1], sys.argv[2:] or [*E.EFFECTS, *E.DRAWINGS]
 random.seed(4)
@@ -54,7 +53,8 @@ ctx = E.Ctx(12)
 def make(k):
     if k in E.DRAWINGS:
         return E.DRAWINGS[k][0] + " *", E.preview_drawing(k)(ctx), False
-    return E.EFFECTS[k][0], E.EFFECTS[k][1](ctx), E.EFFECTS[k][2]
+    style = E.crown_for(k, CROWN)
+    return E.EFFECTS[k][0], E.dress(k, E.EFFECTS[k][1](ctx), style, ctx), style == "off"
 
 
 def fake_sound(n):
@@ -85,7 +85,7 @@ else:
     sheet = Image.new("RGB", (W * 12 + 12, -(-len(gens) // 2) * (H + 26)))
     for i, (name, g, dark) in enumerate(gens):
         ox, oy = i % 2 * (W * 6 + 12), i // 2 * (H + 26)
-        label(sheet, (ox + 6, oy + 2), name + ("  (верх погашен)" if dark and not E.FULL else ""))
+        label(sheet, (ox + 6, oy + 2), name + ("  (верх погашен)" if dark else ""))
         for n in range(171):
             fake_sound(n)
             cols = next(g)

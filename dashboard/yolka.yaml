@@ -97,12 +97,10 @@ views:
         target:
           entity_id: button.elka_kometa
     - type: tile
-      entity: switch.elka_effekty_do_makushki
-      name: Эффекты до макушки
-      tap_action:
-        action: toggle
+      entity: select.elka_verkhushka
+      name: Верхушка
       features:
-      - type: toggle
+      - type: select-options
       features_position: inline
       grid_options:
         columns: 12
@@ -885,6 +883,75 @@ views:
           entity_id: light.elka
         data:
           effect: Заражение
+    - type: custom:mushroom-template-card
+      primary: Поезд
+      icon: mdi:train
+      layout: vertical
+      entity: light.elka
+      icon_color: blue
+      tap_action:
+        action: perform-action
+        perform_action: light.turn_on
+        target:
+          entity_id: light.elka
+        data:
+          effect: Поезд
+      grid_options:
+        columns: 4
+        rows: 2
+      icon_tap_action:
+        action: perform-action
+        perform_action: light.turn_on
+        target:
+          entity_id: light.elka
+        data:
+          effect: Поезд
+    - type: custom:mushroom-template-card
+      primary: Встреча
+      icon: mdi:arrow-collapse-vertical
+      layout: vertical
+      entity: light.elka
+      icon_color: pink
+      tap_action:
+        action: perform-action
+        perform_action: light.turn_on
+        target:
+          entity_id: light.elka
+        data:
+          effect: Встреча
+      grid_options:
+        columns: 4
+        rows: 2
+      icon_tap_action:
+        action: perform-action
+        perform_action: light.turn_on
+        target:
+          entity_id: light.elka
+        data:
+          effect: Встреча
+    - type: custom:mushroom-template-card
+      primary: Качели
+      icon: mdi:swap-vertical
+      layout: vertical
+      entity: light.elka
+      icon_color: green
+      tap_action:
+        action: perform-action
+        perform_action: light.turn_on
+        target:
+          entity_id: light.elka
+        data:
+          effect: Качели
+      grid_options:
+        columns: 4
+        rows: 2
+      icon_tap_action:
+        action: perform-action
+        perform_action: light.turn_on
+        target:
+          entity_id: light.elka
+        data:
+          effect: Качели
   - type: grid
     cards:
     - type: heading

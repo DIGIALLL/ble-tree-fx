@@ -8,7 +8,7 @@ esp32:
   framework:
     type: esp-idf
     sdkconfig_options:
-      # Обе настройки: проверено только вместе с ними, нужны ли они, не доказано (см. HANDOFF)
+      # Обе настройки: проверено только вместе с ними, нужны ли они, не доказано
       CONFIG_BT_CTRL_CHAN_ASS_EN: n
       CONFIG_BT_MULTI_CONNECTION_ENBALE: n
 

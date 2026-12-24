@@ -61,7 +61,7 @@ class TreeController:
         self.window = WINDOW
         self.lost = 0  # запросы без ответа вовремя, с запуска HA
         self.fps_max = FPS_MAX
-        self.full = False  # главные лампочки 51-200, см. effects.set_full
+        self.crown = "auto"  # оформление верхушки, ключ из effects.CROWNS
         self.live: tuple[float, list, bool] | None = None  # последний кадр для 3D-вида
 
     # --- связь с сущностями
@@ -86,9 +86,8 @@ class TreeController:
         self.notify()
 
     @callback
-    def set_full(self, full: bool) -> None:
-        self.full, self._repeat = full, True
-        fx.set_full(full)
+    def set_crown(self, crown: str) -> None:
+        self.crown, self._repeat = crown, True
         if self.on:
             self.apply()
         else:
@@ -111,7 +110,7 @@ class TreeController:
 
     @callback
     def comet(self, hue: float) -> None:
-        self._overlay = fx.comet(self.ctx, hue)
+        self._overlay = fx.dress("comet", fx.comet(self.ctx, hue), "repeat", self.ctx)
         self._wake.set()
         if self._task is None or self._task.done():
             self._task = self.hass.async_create_background_task(self._run(), "tree_fx")
@@ -239,7 +238,7 @@ class TreeController:
         """E1 04. mode > 0: гирлянда дальше анимирует рисунок сама."""
         b = self.brightness / 255
         o = bytearray([0xE1, 0x04, 1, mode, 1, density, speed, 0, len(cols)])
-        for h, s, v in fx.slots(cols):
+        for h, s, v in cols:
             q = (int(h) % 360) << 7 | int(s)
             o += bytes([0, q >> 8, q & 255, (max(1, round(v * b)) if v else 0), 0x64])
         await self._send(bytes(o))
@@ -262,9 +261,8 @@ class TreeController:
     def _make(self):
         """-> (генератор, погасить верх) для текущих настроек."""
         if self._timer:
-            t0, dur = self._timer
             self.playing = "timer"
-            return fx.progress(self.ctx, lambda: (time.monotonic() - t0) / dur), True
+            return self._build("timer", self.ctx)
         if not self.effect:
             self.playing = None
             return None, False
@@ -276,12 +274,21 @@ class TreeController:
         self.playing, self._repeat = key, False
         if key in fx.DRAWINGS:
             return None, False
-        _, fn, dark = fx.EFFECTS[key]
-        if key == "level":
-            return fn(self.ctx, self._power_level), dark
-        if key == "countdown":
-            return fn(self.ctx, self._to_midnight), dark
-        return fn(self.ctx), dark
+        return self._build(key, self.ctx)
+
+    def _build(self, key: str, ctx):
+        """-> (генератор кадров с оформленной верхушкой, погасить верх)."""
+        if key == "timer":
+            t0, dur = self._timer
+            gen = fx.progress(ctx, lambda: (time.monotonic() - t0) / dur)
+        elif key == "level":
+            gen = fx.level(ctx, self._power_level)
+        elif key == "countdown":
+            gen = fx.countdown(ctx, self._to_midnight)
+        else:
+            gen = fx.EFFECTS[key][1](ctx)
+        style = fx.crown_for(key, self.crown)
+        return fx.dress(key, gen, style, ctx), style == "off"
 
     async def _woken(self, seconds: float) -> bool:
         """Ждать; True = за это время что-то поменяли."""
@@ -300,20 +307,12 @@ class TreeController:
         if not self.on:
             return "off", None, False
         if self._timer:
-            t0, dur = self._timer
-            return "timer", fx.progress(ctx, lambda: (time.monotonic() - t0) / dur), True
+            return "timer", *self._build("timer", ctx)
         if k in fx.DRAWINGS:
             return k, fx.preview_drawing(k)(ctx), False
         if k not in fx.EFFECTS:
             return "solid", None, False
-        _, fn, dark = fx.EFFECTS[k]
-        if k == "level":
-            return k, fn(ctx, self._power_level), dark
-        if k == "countdown":
-            return k, fn(ctx, self._to_midnight), dark
-        if k.startswith("music"):
-            return k, fn(self.ctx), dark
-        return k, fn(ctx), dark
+        return k, *self._build(k, self.ctx if k.startswith("music") else ctx)
 
     async def _run(self) -> None:
         fails = 0
@@ -342,7 +341,6 @@ class TreeController:
             gid = self._gen_id
             self._wake.clear()
             gen, dark = self._make() if self.on else (None, False)
-            dark = dark and not self.full
             self.notify()
             if self.on:
                 await self._power(True)
@@ -364,8 +362,8 @@ class TreeController:
                     await self._disconnect()
                     return gid == self._gen_id and self._overlay is None
                 elif self.playing in fx.DRAWINGS:
-                    _, draw, mode, dens = fx.DRAWINGS[self.playing]
-                    await self._frame(draw(), mode, dens, max(5, min(100, round(self.speed / 3))))
+                    _, _, mode, dens = fx.DRAWINGS[self.playing]
+                    await self._frame(fx.picture(self.playing, self.crown), mode, dens, max(5, min(100, round(self.speed / 3))))
                     await self._sync()
                     self.fps = 0.0
                     if await self._woken(MODES_HOLD):
