@@ -2,6 +2,7 @@
 DOMAIN = "tree_fx"
 CONF_ADDRESS = "address"
 CONF_POWER = "power_sensor"
+CONF_OUTLET = "outlet"  # розетка гирлянды: ею лечится зависший контроллер
 DEFAULT_ADDRESS = ""
 DEFAULT_POWER = ""
 POWER_MAX = 3500  # Вт = полная ёлка

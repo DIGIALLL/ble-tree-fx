@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import os
 import random
 import time
+from collections import deque
 from datetime import timedelta
 
 from bleak_retry_connector import BleakClientWithServiceCache, establish_connection
@@ -25,12 +28,29 @@ ASK = bytes([0xEA, 0x81, 0x8A, 0x8B])  # запрос состояния
 # после заминки они приходят на прокси пачкой вместе с кадром, а очередь там 10-12 пакетов
 ASK_WAITS = (0.7, 1.0, 1.5, 2.0, 2.0)
 MODES_HOLD = 5  # с: сколько держать связь после рисунка
+HUNG_LINKS = 3  # обрыв и два переподключения подряд без ответов: гирлянда зависла
+HEALTHY = 10  # столько ответов за одно соединение = гирлянда жива
+OUTLET_OFF, OUTLET_BOOT = 5, 8  # с: сколько держать розетку выключенной и ждать запуска гирлянды
+OUTLET_EVERY = 600  # с: не чаще
+OUTLET_TRIES = 3  # столько перезапусков без результата, дальше розетку не трогать
+LOG_FILE, LOG_MAX = "tree_fx_log.jsonl", 2_000_000  # журнал обрывов в папке настроек HA
 FPS_MAX, FPS_MIN = 6.0, 4.0  # C3 передаёт один пакет за сеанс связи, это около 30 в секунду
 
 
 class TreeController:
-    def __init__(self, hass: HomeAssistant, address: str, power: str | None) -> None:
+    def __init__(self, hass: HomeAssistant, address: str, power: str | None, outlet: str | None = None) -> None:
         self.hass, self.address, self.power = hass, address, power
+        self.outlet = outlet
+        self.restarts = 0  # перезапусков розеткой с запуска HA
+        self.last_restart: str | None = None
+        self._hung = 0  # обрывов подряд без нормальной работы между ними
+        self._fails = 0
+        self._vain = 0  # перезапусков розеткой, после которых гирлянда не ожила
+        self._cut: float | None = None  # когда розетку выключали в последний раз
+        self._answers = 0  # ответов за это соединение
+        self._since = 0.0
+        self._trace: deque = deque(maxlen=400)  # последние ~25 с обмена
+        self._sent: deque = deque(maxlen=3)  # последние команды целиком
         self.on = False
         self.effect: str | None = None  # название или RANDOM
         self.playing: str | None = None  # ключ того, что идёт сейчас
@@ -154,6 +174,8 @@ class TreeController:
             raise ConnectionError("список служб устарел, подключаюсь заново")
         await self._client.start_notify(CHAR_NOTIFY, self._on_notify)
         self._segments = self._asked = self._lag = None
+        self._answers, self._since = 0, time.monotonic()
+        self._note("link")
         await self._calm()
         self.connected, self.error = True, None
         self.notify()
@@ -169,10 +191,83 @@ class TreeController:
         except Exception as e:  # noqa: BLE001
             _LOGGER.debug("Ёлка: интервал связи не изменён: %s", e)
 
-    def _on_notify(self, _c, _d) -> None:
+    def _on_notify(self, _c, d) -> None:
         self._ack.set()
-        if self._asked is not None:
+        asked = self._asked is not None
+        if asked:
             self._lag, self._asked = time.monotonic() - self._asked, None
+            self._answers += 1
+            if self._answers == HEALTHY:
+                self._hung = self._fails = self._vain = 0
+        self._note("rx", round(self._lag * 1000) if asked else None, bytes(d[:24]).hex())
+
+    # --- журнал обрывов и перезапуск розеткой
+    def _note(self, *what) -> None:
+        self._trace.append((time.monotonic(), *what))
+
+    async def _report(self, what: str) -> None:
+        """Дописать в журнал, что было перед обрывом."""
+        now = time.monotonic()
+        try:
+            info = bluetooth.async_last_service_info(self.hass, self.address, connectable=True)
+            rec = {
+                "time": dt_util.now().isoformat(timespec="seconds"),
+                "what": what,
+                "playing": self.playing,
+                "brightness": self.brightness,
+                "fps": self.fps,
+                "link_s": round(now - self._since) if self.connected else None,
+                "answers": self._answers,
+                "lost": self.lost,
+                "hung": self._hung,
+                "rssi": info.rssi if info else None,
+                "sent": list(self._sent),
+                "trace": [(round(t - now, 3), *rest) for t, *rest in self._trace],
+            }
+            self._trace.clear()
+            await self.hass.async_add_executor_job(self._write, json.dumps(rec, ensure_ascii=False, default=str))
+        except Exception as e:  # noqa: BLE001  журнал не должен мешать ёлке
+            _LOGGER.debug("Ёлка: журнал не записан: %s", e)
+
+    def _write(self, line: str) -> None:
+        path = self.hass.config.path(LOG_FILE)
+        if os.path.exists(path) and os.path.getsize(path) > LOG_MAX:
+            os.replace(path, path + ".1")
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+
+    def _may_restart(self) -> bool:
+        if not self.outlet or self._hung < HUNG_LINKS or self._vain >= OUTLET_TRIES:
+            return False
+        if self._cut is not None and time.monotonic() - self._cut < OUTLET_EVERY:
+            return False
+        st = self.hass.states.get(self.outlet)  # выключенную человеком розетку не включаем
+        return st is not None and st.state == "on"
+
+    async def _switch(self, on: bool) -> None:
+        await self.hass.services.async_call("switch", "turn_on" if on else "turn_off", {"entity_id": self.outlet}, blocking=True)
+
+    async def _restart_outlet(self) -> None:
+        """Зависшая гирлянда оживает только после отключения питания."""
+        self._cut = time.monotonic()
+        self._vain += 1
+        self.restarts += 1
+        self.last_restart = dt_util.now().isoformat(timespec="seconds")
+        _LOGGER.warning("Ёлка: гирлянда зависла, перезапускаю розеткой %s", self.outlet)
+        await self._report("outlet restart")
+        try:
+            await self._switch(False)
+            await asyncio.sleep(OUTLET_OFF)
+        finally:  # что бы ни случилось, выключенной не оставлять
+            for k in range(3):
+                try:
+                    await self._switch(True)
+                    break
+                except Exception as e:  # noqa: BLE001
+                    _LOGGER.error("Ёлка: розетка не включилась, попытка %d: %s", k + 1, e)
+                    await asyncio.sleep(3)
+        await asyncio.sleep(OUTLET_BOOT)
+        self._hung = self._fails = 0
 
     async def _disconnect(self) -> None:
         cl, self._client = self._client, None
@@ -191,6 +286,9 @@ class TreeController:
         self._seq = (self._seq + 1) & 0xFF
         cap = min(196, max(20, (self._client.mtu_size or 23) - 4)) if (self._client.mtu_size or 0) > 60 else 182
         n, first = len(payload), cap - 8
+        began = time.monotonic()
+        if payload != ASK:
+            self._sent.append(payload.hex())
         if n <= first:
             pk = [bytes([0, self._seq, 0x80, 0, n >> 8, n & 255, (n + 1) & 255, family]) + payload]
         else:
@@ -208,6 +306,7 @@ class TreeController:
             sure = self.ack == 2 or (self.ack == 1 and k == len(pk))
             await self._client.write_gatt_char(CHAR_WRITE, p, response=sure)
             self._next = time.monotonic() + self.gap
+        self._note("tx", payload[:2].hex(), len(pk), round((time.monotonic() - began) * 1000))
 
     async def _sync(self, timeout: float = 4.0) -> float:
         """Спросить состояние: ответ приходит, когда очередь кадров разобрана."""
@@ -229,6 +328,7 @@ class TreeController:
                 return
             except TimeoutError:
                 self.lost += 1
+                self._note("silence", k)
                 _LOGGER.debug("Ёлка: нет ответа на запрос, попытка %d из %d", k, len(ASK_WAITS))
                 if k < len(ASK_WAITS):
                     await self._send(ASK)
@@ -325,23 +425,31 @@ class TreeController:
         return k, *self._build(k, self.ctx if k.startswith("music") else ctx)
 
     async def _run(self) -> None:
-        fails = 0
+        self._fails = 0
         while True:
-            if fails and not self.on:
+            if self._fails and not self.on:
                 return  # выключили, пока связи нет: не долбить гирлянду
             try:
                 await self._connect()
                 if await self._play():
                     return
-                fails = 0
+                self._fails = self._hung = 0
             except asyncio.CancelledError:
                 raise
             except Exception as e:  # noqa: BLE001
-                fails += 1
+                self._fails += 1
+                # считаем с обрыва живой связи; пока нет самого прокси, гирлянда ни при чём
+                if self.connected or (self._hung and bluetooth.async_scanner_count(self.hass, connectable=True)):
+                    self._hung += 1
                 self.error = str(e) or type(e).__name__
-                _LOGGER.log(logging.WARNING if fails == 1 else logging.DEBUG, "Ёлка: %s", self.error)
+                _LOGGER.log(logging.WARNING if self._fails == 1 else logging.DEBUG, "Ёлка: %s", self.error)
+                if self.connected:
+                    await self._report(self.error)
                 await self._disconnect()
-                await self._woken(min(20, 3 * fails))
+                if self._may_restart():
+                    await self._restart_outlet()
+                else:
+                    await self._woken(min(20, 3 * self._fails))
 
     async def _play(self) -> bool:
         """Крутит кадры. True = всё сделано, соединение отпущено."""

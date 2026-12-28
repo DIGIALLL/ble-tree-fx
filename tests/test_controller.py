@@ -229,6 +229,97 @@ async def test_slow_link_lowers_rate():
         await c.stop()
 
 
+def hang(outlet_state="on"):
+    """Гирлянда зависла: подключается, но молчит, пока розетку не выключат и не включат."""
+    c = make()
+    calls = []
+    c.outlet = "switch.x"
+    state = types.SimpleNamespace(state=outlet_state)
+    c.hass.states.get = lambda _e: state
+
+    async def call(_d, service, _data, blocking=False):
+        calls.append(service)
+        state.state = "on" if service == "turn_on" else "off"
+        if service == "turn_on" and c.cures:
+            Fake.mute = False
+
+    async def job(f, *a):
+        return f(*a)
+
+    c.cures, c.lines = True, []
+    c.hass.services.async_call = call
+    c.hass.async_add_executor_job = job
+    c._write = c.lines.append
+    ct.bluetooth.async_scanner_count = lambda *_a, **_k: 1
+    ct.dt_util.now = lambda: __import__("datetime").datetime(2026, 12, 28)
+    ct.bluetooth.async_last_service_info = lambda *_a, **_k: types.SimpleNamespace(rssi=-70)
+    ct.ASK_WAITS, ct.OUTLET_OFF, ct.OUTLET_BOOT = (0.1, 0.1), 0.2, 0.1
+    c._woken = lambda _s: asyncio.sleep(0.05)
+    c.on, c.effect = True, "Маяк"
+    return c, calls
+
+
+async def test_hang_restarts_outlet():
+    c, calls = hang()
+    c.apply()
+    await asyncio.sleep(4)
+    assert not calls and c._answers >= ct.HEALTHY, "пока работает, розетку не трогаем"
+    Fake.mute = True
+    await asyncio.sleep(6)
+    n = len(frames())
+    await asyncio.sleep(3)
+    try:
+        assert calls == ["turn_off", "turn_on"] and c.restarts == 1, calls
+        assert len(frames()) > n + 5 and c.connected and c._vain == 0, "эффект продолжился"
+        recs = [__import__("json").loads(x) for x in c.lines]
+        assert len(recs) == 4 and recs[-1]["what"] == "outlet restart", [r["what"] for r in recs]
+        assert recs[0]["trace"] and recs[0]["sent"] and recs[0]["answers"] >= 10
+    finally:
+        await c.stop()
+
+
+async def test_outlet_limits():
+    c, calls = hang()
+    c.cures, Fake.mute = False, True
+    c.apply()
+    await asyncio.sleep(9)
+    assert calls == ["turn_off", "turn_on"], ("не чаще раза в 10 минут", calls)
+    every, ct.OUTLET_EVERY = ct.OUTLET_EVERY, 0
+    await asyncio.sleep(14)
+    ct.OUTLET_EVERY = every
+    await c.stop()
+    assert calls.count("turn_off") == ct.OUTLET_TRIES == calls.count("turn_on"), ("не бесконечно", calls)
+
+
+async def test_outlet_left_alone():
+    c, calls = hang("off")
+    Fake.mute = True
+    c.apply()
+    await asyncio.sleep(6)
+    await c.stop()
+    assert c._hung >= ct.HUNG_LINKS and not calls, "выключенную человеком розетку не включаем"
+    c, calls = hang()
+
+    async def refuse(*_a, **_k):
+        raise ConnectionError("нет")
+
+    ct.establish_connection = refuse
+    c.apply()
+    await asyncio.sleep(2)
+    await c.stop()
+    assert c._fails > 5 and not calls, "связи не было с начала: гирлянда просто выключена или занята"
+
+
+async def test_cancel_turns_outlet_on():
+    c, calls = hang()
+    Fake.mute, ct.OUTLET_OFF = True, 30
+    c.apply()
+    while "turn_off" not in calls:
+        await asyncio.sleep(0.05)
+    await c.stop()
+    assert calls == ["turn_off", "turn_on"], "остановка интеграции не оставляет розетку выключенной"
+
+
 async def main():
     tests = [(k, f) for k, f in globals().items() if k.startswith("test_") and (len(sys.argv) < 2 or k in sys.argv)]
     for k, f in tests:
