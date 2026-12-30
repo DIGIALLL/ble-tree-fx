@@ -63,6 +63,7 @@ class TreeLight(TreeEntity, LightEntity, RestoreEntity):
             "connected": self.ctl.connected,
             "fps": self.ctl.fps,
             "error": self.ctl.error,
+            "weak_link": self.ctl.weak,
             "outlet_restarts": self.ctl.restarts,
             "last_restart": self.ctl.last_restart,
         }

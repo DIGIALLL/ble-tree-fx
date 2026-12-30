@@ -118,6 +118,7 @@ def ws_tune(hass, connection, msg) -> None:
     if ctl is None:
         connection.send_error(msg["id"], "not_loaded", "Интеграция не настроена")
         return
+    ctl.tuned = ctl.tuned or "gap_ms" in msg or "fps_max" in msg
     if "gap_ms" in msg:
         ctl.gap = msg["gap_ms"] / 1000
     ctl.interval = msg.get("interval_ms", ctl.interval)  # со следующего подключения

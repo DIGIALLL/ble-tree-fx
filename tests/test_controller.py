@@ -63,6 +63,21 @@ def make():
 frames = lambda: [p for p in Fake.log if p[:2] == b"\xe1\x04"]
 
 
+async def test_pace_by_adapter():
+    class BleakClientBlueZDBus: pass
+    class ESPHomeClient: pass
+    c = make()
+    c._client = Fake()
+    for backend, want in ((BleakClientBlueZDBus(), (0.010, 8.0)), (ESPHomeClient(), (0.034, 6.0)), (None, (0.034, 6.0))):
+        c._client._backend = backend
+        c._pace()
+        assert (c.gap, c.fps_max) == want, (backend, c.gap, c.fps_max)
+    c.tuned, c.gap = True, 0.02
+    c._client._backend = BleakClientBlueZDBus()
+    c._pace()
+    assert c.gap == 0.02, "ручной темп не трогать"
+
+
 async def test_drawing_releases_link():
     c = make()
     c.on, c.effect = True, "Радуга"
@@ -253,7 +268,7 @@ def hang(outlet_state="on"):
     ct.bluetooth.async_scanner_count = lambda *_a, **_k: 1
     ct.dt_util.now = lambda: __import__("datetime").datetime(2026, 12, 28)
     ct.bluetooth.async_last_service_info = lambda *_a, **_k: types.SimpleNamespace(rssi=-70)
-    ct.ASK_WAITS, ct.OUTLET_OFF, ct.OUTLET_BOOT = (0.1, 0.1), 0.2, 0.1
+    ct.ASK_WAITS, ct.OUTLET_OFF, ct.OUTLET_BOOT, ct.WEAK_ANSWER = (0.1, 0.1), 0.2, 0.1, 0.3
     c._woken = lambda _s: asyncio.sleep(0.05)
     c.on, c.effect = True, "Маяк"
     return c, calls
@@ -318,6 +333,57 @@ async def test_cancel_turns_outlet_on():
         await asyncio.sleep(0.05)
     await c.stop()
     assert calls == ["turn_off", "turn_on"], "остановка интеграции не оставляет розетку выключенной"
+
+
+async def test_weak_link_falls_back():
+    """Связь рвётся раз за разом: рисунок без связи, потом снова поток."""
+    c = make()
+    ct.ASK_WAITS = (0.1, 0.1)
+    waits = []
+
+    async def woken(s):
+        waits.append(s)
+        await asyncio.sleep(0.05)
+        return False
+
+    c._woken = woken
+    c.on, c.effect = True, "Маяк"
+    c.apply()
+    await asyncio.sleep(1.5)
+    try:
+        for _ in range(ct.WEAK_BREAKS):
+            c._client.is_connected = False
+            await asyncio.sleep(2)
+        assert c.weak and frames()[-1][3] == 1, "гирлянда крутит рисунок сама"
+        assert max(waits) > 500, waits
+        c._weak_till = 0
+        n = len(frames())
+        await asyncio.sleep(3)
+        assert not c.weak and len(frames()) > n + 3 and frames()[-1][3] == 0, "поток вернулся"
+        c._client.is_connected = False
+        await asyncio.sleep(1.5)
+        assert c.weak, "на пробе хватает одного обрыва"
+        c.on = False
+        c.apply()
+        await asyncio.sleep(2)
+        assert c._task.done() and Fake.log[-2][:2] == b"\x3b\x24", "выключается и при плохой связи"
+    finally:
+        await c.stop()
+
+
+async def test_weak_drawing_not_confirmed():
+    c = make()
+    ct.WEAK_ANSWER = 0.3
+    c._woken = lambda _s: asyncio.sleep(0.05)
+    c._weak_till = ct.time.monotonic() + 600
+    errs = []
+    c.add_listener(lambda: c.error and errs.append(c.error))
+    Fake.mute = True
+    c.on, c.effect = True, "Маяк"
+    c.apply()
+    await asyncio.sleep(4)
+    await c.stop()
+    assert len(frames()) >= 2 and any("не подтвердила" in e for e in errs), "нет ответа: рисунок отправляется заново"
 
 
 async def main():

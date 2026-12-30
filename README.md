@@ -4,7 +4,8 @@
 `IOTBT…`, product 170) with its **stock USB controller**: no soldering, no custom firmware on the garland. The repo has a
 phone-camera mapping tool, 33 effects that use each bulb's real position (3 react to PC audio), 7 drawings the garland
 animates by itself, a simulator, a Home Assistant integration with a live 3D card that works through an ESP32-C3 Bluetooth proxy, and [protocol notes](docs/protocol.md). Verified on **one** garland.
-Streaming from a PC ran at 15 fps; through the ESP32-C3 proxy it runs at about 5 fps (4 runs of 10 minutes without a disconnect).
+Streaming from a PC ran at 15 fps; through the ESP32-C3 proxy it runs at about 5 fps (4 runs of 10 minutes without a disconnect),
+and with a Bluetooth card inside the Home Assistant server at 8 fps. [Why the proxy struggled and what fixed it](docs/esp32-c3-proxy.md).
 The rest is in Russian.
 
 ![Имитация эффектов](docs/img/demo.gif)
@@ -20,6 +21,7 @@ The rest is in Russian.
 | Карта ёлки по видео с телефона | ✅ 126–127 лампочек из 200 найдены, остальные достроены по соседям |
 | 33 эффекта по карте | ✅ проверены в имитации, на живой ёлке пока только часть |
 | Анимация из Home Assistant через прокси ESP32-C3 | ✅ около 5 кадр/с, 4 прогона по 10 минут без обрывов |
+| Анимация через Bluetooth в самом сервере Home Assistant | ✅ 8 кадр/с, 10 минут на яркости 100 % без потерь |
 | 7 рисунков, которые гирлянда анимирует сама, без постоянной связи | ⚠️ «Леденец» проверен на ёлке, остальные ещё нет |
 | Живой 3D-вид в Home Assistant | ✅ |
 | Музыка с ПК | ⚠️ проверена с искусственным ритмом, с настоящим звуком ещё нет |
@@ -28,6 +30,7 @@ The rest is in Russian.
 ровная отправка с паузой 34 мс (потерянный кусок кадра может подвесить гирлянду до отключения питания) и `post_connect_roaming: false`
 в прошивке прокси. Длинные прогоны шли на яркости 1 %, на 100 % проверено 45 секунд. На 100 % гирлянда однажды погасла,
 причина не установлена: начинай с 30–40 %.
+Подробный разбор, замеры и решение: [docs/esp32-c3-proxy.md](docs/esp32-c3-proxy.md). Если есть выбор, бери Bluetooth в самом сервере.
 
 ## На чём можно повторить
 
@@ -96,6 +99,9 @@ python tools/garland.py probe AA:BB:CC:DD:EE:FF
 Контроллер гирлянды иногда перестаёт отвечать, и помогает только отключение питания. Включи гирлянду в умную розетку и укажи её
 в настройках интеграции. После обрыва и двух неудачных переподключений розетка выключится на 5 секунд, и эффект продолжится.
 Не чаще раза в 10 минут и не больше трёх раз подряд без результата; выключенную вручную розетку интеграция не трогает.
+
+Если связь рвётся 3 раза за 5 минут (забит Wi-Fi или Bluetooth), гирлянда на 10 минут получает рисунок «Леденец», который крутит сама,
+без связи, а потом интеграция снова пробует выбранный эффект. В это время у `light.elka` атрибут `weak_link: true`.
 Подробности каждого обрыва пишутся в `tree_fx_log.jsonl` в папке настроек HA. Автоперезапуск проверен на имитации зависания.
 
 ### Музыка

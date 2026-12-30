@@ -33,8 +33,13 @@ HEALTHY = 10  # столько ответов за одно соединение
 OUTLET_OFF, OUTLET_BOOT = 5, 8  # с: сколько держать розетку выключенной и ждать запуска гирлянды
 OUTLET_EVERY = 600  # с: не чаще
 OUTLET_TRIES = 3  # столько перезапусков без результата, дальше розетку не трогать
+WEAK_BREAKS, WEAK_SPAN = 3, 300  # столько обрывов за столько секунд: связь плохая, поток не удержать
+WEAK_HOLD = 600  # с: столько гирлянда крутит рисунок сама, потом снова пробуем поток
+WEAK_DRAWING, WEAK_ANSWER = "d_candy", 15  # что крутить и сколько ждать ответа (бывает 13 с)
 LOG_FILE, LOG_MAX = "tree_fx_log.jsonl", 2_000_000  # журнал обрывов в папке настроек HA
 FPS_MAX, FPS_MIN = 6.0, 4.0  # C3 передаёт один пакет за сеанс связи, это около 30 в секунду
+GAP = 0.034  # с, пауза между кусками кадра через прокси
+LOCAL_GAP, LOCAL_FPS = 0.010, 8.0  # Bluetooth в самом сервере: 10 минут без потерь (AR9565, 2026-12-30)
 
 
 class TreeController:
@@ -46,6 +51,9 @@ class TreeController:
         self._hung = 0  # обрывов подряд без нормальной работы между ними
         self._fails = 0
         self._vain = 0  # перезапусков розеткой, после которых гирлянда не ожила
+        self._breaks: deque = deque(maxlen=WEAK_BREAKS)  # когда рвалась связь
+        self._weak_till = 0.0  # до этого времени поток не слать
+        self._trial_till = 0.0  # проба потока после плохой связи: хватит одного обрыва
         self._cut: float | None = None  # когда розетку выключали в последний раз
         self._answers = 0  # ответов за это соединение
         self._since = 0.0
@@ -78,7 +86,8 @@ class TreeController:
         self._repeat = False
         self.interval = 15  # мс между сеансами связи (C3 берёт 17,5), 0 = как решит гирлянда: 30 мс, поток срывается
         self.ack = 0  # подтверждать: 0 ничего, 1 последний кусок кадра, 2 каждый
-        self.gap = 0.034  # с, пауза между кусками кадра: очередь прокси короткая, лишнее он молча теряет
+        self.tuned = False  # темп задан вручную (tree_fx/tune), сам не меняется
+        self.gap = GAP  # с, пауза между кусками кадра: очередь прокси короткая, лишнее он молча теряет
         self.window = WINDOW
         self.lost = 0  # запросы без ответа вовремя, с запуска HA
         self.fps_max = FPS_MAX
@@ -168,6 +177,7 @@ class TreeController:
         self._client = await establish_connection(
             BleakClientWithServiceCache, dev, self.address, max_attempts=2
         )
+        self._pace()
         if self._client.services.get_characteristic(CHAR_WRITE) is None:
             # после обрыва в кэше остаётся пустой список служб
             await self._client.clear_cache()
@@ -179,6 +189,13 @@ class TreeController:
         await self._calm()
         self.connected, self.error = True, None
         self.notify()
+
+    def _pace(self) -> None:
+        """Темп по приёмнику: свой Bluetooth сервера держит быстрый поток, прокси на C3 нет."""
+        if self.tuned:
+            return
+        local = "BlueZ" in type(getattr(self._client, "_backend", None)).__name__
+        self.gap, self.fps_max = (LOCAL_GAP, LOCAL_FPS) if local else (GAP, FPS_MAX)
 
     async def _calm(self) -> None:
         """Чаще сеансы связи: гирлянда просит 30 мс, а C3 шлёт один пакет за сеанс, запаса не остаётся."""
@@ -235,6 +252,20 @@ class TreeController:
             os.replace(path, path + ".1")
         with open(path, "a", encoding="utf-8") as f:
             f.write(line + "\n")
+
+    @property
+    def weak(self) -> bool:
+        return time.monotonic() < self._weak_till
+
+    def _broke(self) -> None:
+        now = time.monotonic()
+        self._breaks.append(now)
+        often = len(self._breaks) == WEAK_BREAKS and now - self._breaks[0] < WEAK_SPAN
+        if not self.weak and (often or now < self._trial_till):
+            _LOGGER.warning("Ёлка: связь плохая, гирлянда %d мин крутит рисунок сама", WEAK_HOLD // 60)
+            self._weak_till = now + WEAK_HOLD
+            self._trial_till = self._weak_till + WEAK_SPAN
+            self._breaks.clear()
 
     def _may_restart(self) -> bool:
         if not self.outlet or self._hung < HUNG_LINKS or self._vain >= OUTLET_TRIES:
@@ -443,10 +474,14 @@ class TreeController:
                     self._hung += 1
                 self.error = str(e) or type(e).__name__
                 _LOGGER.log(logging.WARNING if self._fails == 1 else logging.DEBUG, "Ёлка: %s", self.error)
-                if self.connected:
+                restart, was = self._may_restart(), self.connected
+                if was:
                     await self._report(self.error)
                 await self._disconnect()
-                if self._may_restart():
+                if was and not restart:  # розетка могла вылечить: после неё сначала пробуем поток
+                    self._broke()
+                if restart:
+                    self._breaks.clear()
                     await self._restart_outlet()
                 else:
                     await self._woken(min(20, 3 * self._fails))
@@ -459,6 +494,9 @@ class TreeController:
             gid = self._gen_id
             self._wake.clear()
             gen, dark = self._make() if self.on else (None, False)
+            resting = self.on and self.weak and gen is not None and not self._timer
+            if resting:
+                self.playing, gen, dark = WEAK_DRAWING, None, False
             self.notify()
             if self.on:
                 await self._power(True)
@@ -482,8 +520,14 @@ class TreeController:
                 elif self.playing in fx.DRAWINGS:
                     _, _, mode, dens = fx.DRAWINGS[self.playing]
                     await self._frame(fx.picture(self.playing, self.crown, self.ctx.pal), mode, dens, max(5, min(100, round(self.speed / 3))))
-                    await self._sync()
+                    await self._sync(WEAK_ANSWER if resting else 4.0)
                     self.fps = 0.0
+                    if resting:
+                        if not self._ack.is_set():
+                            raise ConnectionError("гирлянда не подтвердила рисунок")
+                        await self._disconnect()
+                        await self._woken(max(1, self._weak_till - time.monotonic()))
+                        return False
                     if await self._woken(MODES_HOLD):
                         continue
                     # дальше гирлянда справляется сама, связь не нужна
